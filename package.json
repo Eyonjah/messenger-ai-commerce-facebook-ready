@@ -1,0 +1,18 @@
+{
+  "name": "messenger-ai-commerce-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Facebook Messenger AI commerce bot with Gemini, MySQL and admin dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@google/genai": "^1.30.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mysql2": "^3.14.0"
+  }
+}
