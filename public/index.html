@@ -81,7 +81,7 @@
         $('campaigns').innerHTML=c.map(x=>`<article class="groupitem"><b>${esc(x.title)}</b> — ${esc(x.product_name)}<p>${esc(x.copy_text)}</p><small>${x.target_mode==='all'?'Groupe rehetra':x.groups.map(g=>esc(g.name)).join(', ')}</small><p>${x.groups.map(g=>`<a target="_blank" rel="noopener" href="${esc(g.group_url)}">${esc(g.name)}</a>`).join(' · ')}</p><button onclick="copyAd(${x.id})">Copier texte</button> ${x.page_post_id?'<small>Page: publié ('+esc(x.page_post_id)+')</small>':`<button onclick="publishPage(${x.id})">Publier sur ma Page</button>`}</article>`).join('')||'Mbola tsy misy campagne.';
         window.campaignData=c;
         renderPosters(posters);
-        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Sary</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Enregistrer</button></td></tr>`).join('')+'</table>';
+        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Modifier / Image / Supprimer</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><button onclick="editProduct(${x.id})">Modifier</button><br><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Modifier l'image</button><br>${x.is_active?`<button style="background:#b42318" onclick="deleteProduct(${x.id})">Supprimer</button>`:`<button style="background:#067647" onclick="restoreProduct(${x.id})">Réactiver</button>`}</td></tr>`).join('')+'</table>';
         $('orders').innerHTML='<table><tr><th>Référence</th><th>Client PSID</th><th>Total</th><th>Statut</th><th>Action</th></tr>'+o.map(x=>`<tr><td>${esc(x.order_code)}</td><td>${esc(x.psid)}</td><td>${x.total} Ar</td><td>${x.status}</td><td>${x.status==='pending_payment'?`<button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>`:''}</td></tr>`).join('')+'</table>';
         $('smsInbox').innerHTML='<table><tr><th>Date</th><th>Sender</th><th>SMS</th><th>Statut</th><th>Action</th></tr>'+s.map(x=>`<tr><td>${esc(x.received_at)}</td><td>${esc(x.sender)}</td><td>${esc(x.message_text)}</td><td>${esc(x.review_status)}</td><td>${x.review_status==='new'?`<button onclick="linkSms(${x.id})">Associer à une commande</button>`:''}</td></tr>`).join('')+'</table>';
       }catch(e){$('status').textContent=e.message}
@@ -96,6 +96,27 @@
         alert('Produit sy sariny voatahiry');$('productPhoto').value='';loadAll();
       }catch(e){alert(e.message)}
     }
+    async function editProduct(id){
+      const p=(window.productsData||[]).find(x=>String(x.id)===String(id));
+      if(!p)return alert('Produit tsy hita.');
+      const name=prompt('Anaran’ny produit',p.name); if(name===null)return;
+      if(!name.trim())return alert('Tsy maintsy misy anarana.');
+      const description=prompt('Description',p.description||''); if(description===null)return;
+      const price=prompt('Prix affiché (Ar)',p.price_display); if(price===null)return;
+      const minimum=prompt('Prix minimum (Ar) — tsy aseho client',p.price_minimum); if(minimum===null)return;
+      const stock=prompt('Stock',p.stock); if(stock===null)return;
+      const product_url=prompt('Lien produit',p.product_url||''); if(product_url===null)return;
+      const facebook_post_id=prompt('Facebook Post ID',p.facebook_post_id||''); if(facebook_post_id===null)return;
+      if(!Number.isFinite(Number(price))||Number(price)<0||!Number.isFinite(Number(minimum))||Number(minimum)<0||!Number.isInteger(Number(stock))||Number(stock)<0)return alert('Prix sy stock tsy mety.');
+      try{await api('/api/products/'+id,{method:'PUT',body:JSON.stringify({name:name.trim(),description,price_display:Number(price),price_minimum:Number(minimum),stock:Number(stock),product_url,facebook_post_id})});alert('Produit nohavaozina.');await loadAll();}catch(e){alert(e.message)}
+    }
+    async function deleteProduct(id){
+      const p=(window.productsData||[]).find(x=>String(x.id)===String(id));
+      if(!p)return;
+      if(!confirm('Hanafoana ny produit “'+p.name+'” ve ianao? Tsy hofafana ny commandes sy historique; hatao inactif fotsiny ilay produit.'))return;
+      try{await api('/api/products/'+id,{method:'DELETE'});alert('Produit nesorina tao amin’ny catalogue. Voatahiry ny historique.');await loadAll();}catch(e){alert(e.message)}
+    }
+    async function restoreProduct(id){if(!confirm('Haverina ho actif ve ity produit ity?'))return;try{await api('/api/products/'+id,{method:'PUT',body:JSON.stringify({is_active:1})});await loadAll()}catch(e){alert(e.message)}}
     async function replaceProductImage(id){
       const file=$('replaceImage-'+id).files[0];
       if(!file)return alert('Misafidiana sary aloha.');
