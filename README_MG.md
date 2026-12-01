@@ -82,13 +82,17 @@ Ny `api/test-message` dia simulation local; tsy mandefa Messenger tena izy.
 1. Mamoròna Meta App ao amin'ny Meta for Developers ary ampio Messenger.
 2. Ampifandraiso amin'ny Page-nao ary alao ny Page Access Token.
 3. Apetraho ao amin'ny environment:
-   - `PAGE_ACCESS_TOKEN`
+   - `PAGE_ACCESS_TOKEN` (Page token iray ihany no ampiasaina amin'ny Messenger sy publication Page)
+   - `META_APP_SECRET` (App Secret, ampiasaina hanamarinana ny sonian'ny webhook)
+   - `META_PAGE_ID` (tsy voatery raha mampiasa `me`)
    - `VERIFY_TOKEN`
-   - `META_GRAPH_VERSION` (default `v23.0`)
+   - `META_GRAPH_VERSION` (default `v27.0`)
 4. Apetraho ho webhook callback URL: `https://YOUR-DOMAIN/webhook`
 5. Ampiasao ilay `VERIFY_TOKEN` mitovy, ary subscribe amin'ny `messages` sy `messaging_postbacks`.
 6. Mila HTTPS public URL ny webhook. Ny local `localhost` dia tsy azon'i Meta idirana raha tsy mampiasa tunnel.
-7. Ho an'ny fampiasana amin'ny client tena izy dia araho ny fepetra sy App Review/permissions takian'i Meta amin'ny kaontinao sy ny Page.
+7. Ho an'ny Messenger, ampidiro ny webhook event `messages` (ary `messaging_postbacks` raha ilaina), ary araho ny App Review/permissions takian'i Meta. Raha mbola Standard Access ihany ny app, ny admin/developer/tester voatendry ao amin'ny app ihany no afaka manao test.
+8. Ho an'ny publication automatique amin'ny Facebook Page, angataho ny `pages_manage_posts`, `pages_read_engagement` ary `pages_show_list`; mila Page access token avy amin'ny olona manana `CREATE_CONTENT` task amin'ilay Page. Apetraho ao amin'ny Render ny `PAGE_ACCESS_TOKEN`, `META_APP_SECRET`, ary raha ilaina `META_PAGE_ID`.
+9. Ao amin'ny dashboard, mamoròna campagne dia tsindrio `Publier sur ma Page`. Raha misy URL HTTPS an'ilay sary produit dia sary + caption no avoaka; raha tsy misy sary dia texte post no avoaka. Misy fiarovana manakana ny famoahana indroa ny campagne iray.
 
 ## Deploy Vercel (fanamarihana)
 - Ampidiro amin'ny GitHub ny projet (aza ampidirina ny `.env`).
@@ -117,7 +121,7 @@ Ny endpoint rehetra eto ambany dia mitaky header `x-admin-token: ADMIN_TOKEN`.
 - Tsy mbola misy notification Telegram/email ho an'ny handover.
 - Ny dashboard dia version admin tsotra; arovy amin'ny HTTPS sy authentication matanjaka alohan'ny publication.
 - Ny fanesorana Facebook post dia miankina amin'ny permission Meta sy ny post ID. Raha tsy mahazo permission na tsy azo fafana ilay post dia hitohy ny commande/stock, fa haverin'ny API ny deletion error.
-- Tsy mbola misy signature verification amin'ny webhook POST; ampio `X-Hub-Signature-256` validation amin'ny App Secret alohan'ny production.
+- Ny webhook POST dia manamarina `X-Hub-Signature-256` amin'ny `META_APP_SECRET`; tsy maintsy marina io secret io ao amin'ny Render.
 - Tsy mbola misy gestion complète de négociation/prix minimum automatique. Gemini dia mahazo catalogue sy vidiny aseho fotsiny; tsy omena azy ny prix minimum.
 - Tsy mbola misy image understanding na carousel product amin'ny Messenger; amin'ity version ity dia catalogue texte no ampiasaina.
 - Ataovy test amin'ny Page test sy produit test aloha. Tsy tokony hianteherana amin'ny fanamarinana paiement manual raha tsy misy porofo azo antoka.
@@ -208,7 +212,7 @@ Le Dashboard inclut maintenant:
 6. Générer puis télécharger le visuel PNG. Choisir tous les groupes ou certains groupes et enregistrer la campagne.
 7. Copier le texte, ouvrir chaque groupe et publier manuellement.
 
-**Limitation Meta:** cette version ne publie pas automatiquement dans les Facebook Groups. L'API officielle Groups a été retirée; le Dashboard prépare le contenu, garde les liens des groupes et facilite la publication manuelle. La publication automatique sur une Page Facebook nécessite une Page, un token et les permissions Meta appropriées; elle n'est pas activée dans cette version.
+**Limitation Meta:** tsy manao publication automatique ao amin'ny Facebook Groups ity version ity; ny dashboard no manomana ny texte/sary, mitahiry ny liens ary mamela anao hanokatra ny groupes sy hanao publication manual. Ny publication automatique amin'ny Facebook Page kosa dia ampidirina: mila Page access token sy permissions Meta (`pages_manage_posts`, `pages_read_engagement`, `pages_show_list`) ary App Review raha takian'i Meta.
 
 **Images:** le visuel est un montage local navigateur (photo produit + titre + prix), pas une image générée par Gemini. Pour une image sans fond ou une création graphique IA, il faudra intégrer un service de génération d'images séparé.
 
@@ -253,4 +257,36 @@ Conserver les sauvegardes hors du VPS et tester périodiquement leur restauratio
 - N'activez pas la confirmation de paiement automatique: les SMS ne sont pas une preuve fiable du crédit marchand. Vérifier les paiements dans l'historique officiel opérateur avant confirmation admin.
 
 ### E. Limites à connaître avant exploitation réelle
-Cette livraison est une base MVP à tester, pas une certification production. Les groupes Facebook sont préparés pour publication manuelle; aucune API officielle de publication vers groupes n'est fournie. Les visuels publicitaires sont assemblés côté navigateur à partir d'une URL d'image publique, et non générés comme image IA. Le formulaire produit utilise actuellement une URL d'image, pas un upload direct. Les SMS sont stockés en inbox avec HMAC et anti-doublon, mais aucun parseur spécifique MVola/Orange n'est validé sans exemples SMS réels. Le webhook Meta POST doit encore recevoir la vérification de signature `X-Hub-Signature-256` avant une exploitation sensible. Protéger le dashboard derrière HTTPS, restreindre l'accès et effectuer des tests de sécurité avant d'accepter des commandes réelles.
+Cette livraison est une base MVP à tester, pas une certification production. Les groupes Facebook sont préparés pour publication manuelle; aucune API officielle de publication vers groupes n'est fournie. Les visuels publicitaires sont assemblés côté navigateur à partir d'une URL d'image publique, et non générés comme image IA. Le formulaire produit utilise actuellement une URL d'image, pas un upload direct. Les SMS sont stockés en inbox avec HMAC et anti-doublon, mais aucun parseur spécifique MVola/Orange n'est validé sans exemples SMS réels. Le webhook Meta POST vérifie désormais la signature `X-Hub-Signature-256`; il faut configurer correctement `META_APP_SECRET` dans l'hébergement. Protéger le dashboard derrière HTTPS, restreindre l'accès et effectuer des tests de sécurité avant d'accepter des commandes réelles.
+
+
+## Facebook Page publishing — variables et migration
+
+Pour une base déjà créée avant cette mise à jour, exécuter une seule fois `migration_facebook_page_publish.sql` dans la base `commerce_bot` afin d'ajouter `page_post_id` et `page_published_at` et le nouveau statut. Pour une nouvelle base, `schema.sql` contient déjà ces champs.
+
+Variables Render à définir pour Meta : `PAGE_ACCESS_TOKEN`, `META_APP_SECRET`, `VERIFY_TOKEN`, `META_GRAPH_VERSION=v27.0` et éventuellement `META_PAGE_ID`. Ne jamais placer ces secrets dans GitHub. La publication Page utilise l'URL HTTPS de l'image produit si elle existe; Facebook doit pouvoir accéder publiquement à cette image.
+
+
+## AI Creative Designer sy fitahirizana affiche 30 andro
+
+### Variables vaovao ao amin'ny Render
+- `GEMINI_IMAGE_MODEL=gemini-2.5-flash-image`
+- `CLOUDINARY_URL=cloudinary://API_KEY:API_SECRET@CLOUD_NAME` (aza apetraka ao amin'ny GitHub; Render Environment Variables ihany).
+
+Mila compte Cloudinary ianao haka ny Cloud name, API Key ary API Secret. Ny Gemini no mamorona ny sary/fond; ny serveur no manampy ny anaran'ny produit sy ny prix tena izy mba tsy hiova noho ny génération IA.
+
+### Migration database
+Ataovy backup aloha ny base de données. Avy eo alefaso indray mandeha ao amin'ny TiDB SQL Editor ny `migration_ai_posters.sql`. Mamorona table `poster_assets` izy io.
+
+Raha mbola tsy nampandeha `migration_facebook_page_publish.sql` ianao, ary mbola tsy misy `page_post_id` sy `page_published_at` ao amin'ny `ad_campaigns`, alefaso koa io migration io. Aza averina raha efa misy ireo colonnes ireo.
+
+### Fomba fampiasana
+1. Ampidiro ao amin'ny Render ny `GEMINI_IMAGE_MODEL` sy `CLOUDINARY_URL`.
+2. Deploy indray ny application.
+3. Ao amin'ny dashboard, mifidiana produit ary ampidiro sary avy amin'ny PC/téléphone, na ampidiro URL HTTPS.
+4. Tsindrio `✨ Générer une affiche IA`.
+5. Misintona PNG na mitahiry campagne. Ny Page publish dia mampiasa ny affiche farany mbola tsy lany daty.
+
+Ny affiche dia voatondro ho lany daty rehefa afaka 30 andro. Misy fanadiovana automatique rehefa mandeha ny serveur (isaky ny 6 ora) ary rehefa jerena/foronina ny affiches. Raha maty na matory ela ny service, dia ho voafafa amin'ny fangatahana manaraka rehefa mifoha indray izy; tsy antoka famafana amin'ny segondra marina izany. Ny sary source an'ny produit dia tsy voafafa amin'io 30 andro io.
+
+**Saran'ny API:** ny génération image Gemini dia mety handany quota na vola arakaraka ny plan sy ny model ampiasaina. Cloudinary koa manana fetra amin'ny free plan. Tsy azo antoka fa maimaim-poana tsy misy fetra ireo.

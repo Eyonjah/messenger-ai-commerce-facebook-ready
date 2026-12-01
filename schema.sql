@@ -116,7 +116,9 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (
   copy_text TEXT NOT NULL,
   hashtags VARCHAR(500),
   target_mode ENUM('all','selected') NOT NULL DEFAULT 'all',
-  status ENUM('draft','ready','published_manually') NOT NULL DEFAULT 'draft',
+  status ENUM('draft','ready','published_manually','published_page') NOT NULL DEFAULT 'draft',
+  page_post_id VARCHAR(120) NULL,
+  page_published_at TIMESTAMP NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_campaign_product FOREIGN KEY (product_id) REFERENCES products(id)
 );

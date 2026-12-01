@@ -6,6 +6,9 @@ const { query } = require("./db");
 const { answerWithGemini } = require("./gemini");
 const { sendText } = require("./messenger");
 const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid } = require("./commerce");
+const multer = require("multer");
+const { cloudReady, uploadBuffer, generatePoster, cleanupExpiredPosters } = require("./poster");
+const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: (req, file, cb) => cb(null, ["image/jpeg","image/png","image/webp"].includes(file.mimetype)) });
 
 const app = express();
 app.use(express.json({
@@ -184,18 +187,65 @@ app.post("/api/campaigns", adminOnly, async (req, res) => {
   if (target_mode === 'selected' && !groupIds.length) return res.status(400).json({ error: "Misafidiana groupe iray farafahakeliny." });
   const result = await query("INSERT INTO ad_campaigns (product_id,title,copy_text,hashtags,target_mode,status) VALUES (?,?,?,?,?,'ready')", [productId,title,copy_text,hashtags,target_mode]);
   if (target_mode === 'selected') for (const id of groupIds) await query("INSERT IGNORE INTO ad_campaign_groups (campaign_id,group_id) VALUES (?,?)", [result.insertId,id]);
-  res.json({ ok: true, id: result.insertId, note: "Publicité voatahiry. Ny publication ao amin'ny groupes dia atao manual amin'ny Facebook." });
+  res.json({ ok: true, id: result.insertId, note: "Publicité voatahiry. Afaka avoaka automatique amin'ny Page rehefa voa-configurer ny Meta; ny Groupes kosa omanina ho publication manuelle." });
 });
 app.get("/api/campaigns", adminOnly, async (req, res) => {
-  const campaigns = await query(`SELECT c.*,p.name AS product_name FROM ad_campaigns c JOIN products p ON p.id=c.product_id ORDER BY c.id DESC LIMIT 100`);
+  const campaigns = await query(`SELECT c.*,p.name AS product_name,COALESCE((SELECT pa.image_url FROM poster_assets pa WHERE pa.product_id=p.id AND pa.expires_at>CURRENT_TIMESTAMP ORDER BY pa.id DESC LIMIT 1),p.image_url) AS image_url FROM ad_campaigns c JOIN products p ON p.id=c.product_id ORDER BY c.id DESC LIMIT 100`);
   for (const c of campaigns) c.groups = c.target_mode === "all" ? await query("SELECT id,name,group_url FROM facebook_groups WHERE is_active=1 ORDER BY name") : await query(`SELECT g.id,g.name,g.group_url FROM ad_campaign_groups x JOIN facebook_groups g ON g.id=x.group_id WHERE x.campaign_id=?`, [c.id]);
   res.json(campaigns);
+});
+
+// Publish a saved campaign to the connected Facebook Page (not to Groups).
+app.post("/api/campaigns/:id/publish-page", adminOnly, async (req, res) => {
+  try {
+    if (!process.env.PAGE_ACCESS_TOKEN) return res.status(503).json({ error: "PAGE_ACCESS_TOKEN mbola tsy napetraka ao amin'ny Render." });
+    const rows = await query(`SELECT c.*,COALESCE((SELECT pa.image_url FROM poster_assets pa WHERE pa.product_id=p.id AND pa.expires_at>CURRENT_TIMESTAMP ORDER BY pa.id DESC LIMIT 1),p.image_url) AS image_url FROM ad_campaigns c JOIN products p ON p.id=c.product_id WHERE c.id=?`, [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: "Campagne tsy hita." });
+    const campaign = rows[0];
+    if (campaign.page_post_id) return res.status(409).json({ error: "Efa navoaka tao amin'ny Page ity campagne ity. Jereo aloha ny publication mba tsy hamerina post mitovy." });
+    const version = process.env.META_GRAPH_VERSION || "v27.0";
+    const pageId = process.env.META_PAGE_ID || "me";
+    const message = [campaign.title, campaign.copy_text, campaign.hashtags || ""].filter(Boolean).join("\n\n");
+    const endpoint = campaign.image_url ? `${pageId}/photos` : `${pageId}/feed`;
+    const params = new URLSearchParams({ access_token: process.env.PAGE_ACCESS_TOKEN });
+    if (campaign.image_url) {
+      if (!/^https:\/\//i.test(campaign.image_url)) return res.status(400).json({ error: "Ny sarin'ny produit dia tsy maintsy URL HTTPS azon'i Facebook vakiana." });
+      params.set("url", campaign.image_url);
+      params.set("caption", message);
+      params.set("published", "true");
+    } else {
+      params.set("message", message);
+    }
+    const response = await fetch(`https://graph.facebook.com/${version}/${endpoint}`, {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: params
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      console.error("Meta Page publish error:", data);
+      return res.status(502).json({ error: data.error?.message || "Tsy nahomby ny publication Facebook Page. Hamarino ny token sy permissions." });
+    }
+    await query("UPDATE ad_campaigns SET page_post_id=?,page_published_at=CURRENT_TIMESTAMP,status='published_page' WHERE id=?", [data.post_id || data.id || null, campaign.id]);
+    res.json({ ok: true, postId: data.post_id || data.id, note: "Navoaka tao amin'ny Facebook Page." });
+  } catch (e) {
+    console.error("Page publish error:", e);
+    res.status(500).json({ error: "Nisy olana nandritra ny publication Page." });
+  }
 });
 
 app.get("/health", async (req, res) => {
   try { await query("SELECT 1"); res.json({ ok: true, database: "connected", geminiConfigured: Boolean(process.env.GEMINI_API_KEY), messengerConfigured: Boolean(process.env.PAGE_ACCESS_TOKEN) }); }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+
+function verifyMetaSignature(req) {
+  const secret = process.env.META_APP_SECRET;
+  const header = req.get("X-Hub-Signature-256") || "";
+  if (!secret || !req.rawBody || !header.startsWith("sha256=")) return false;
+  const expected = "sha256=" + crypto.createHmac("sha256", secret).update(req.rawBody).digest("hex");
+  const a = Buffer.from(header, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
@@ -206,19 +256,59 @@ app.get("/webhook", (req, res) => {
 });
 
 app.post("/webhook", async (req, res) => {
+  // Validate Meta's SHA-256 signature before trusting webhook events.
+  if (!verifyMetaSignature(req)) return res.sendStatus(401);
   // Acknowledge quickly; process events asynchronously.
   res.sendStatus(200);
   try {
     for (const entry of (req.body.entry || [])) {
       for (const event of (entry.messaging || [])) {
         const psid = event.sender && event.sender.id;
-        const text = event.message && event.message.text;
-        if (!psid || !text || event.message.is_echo) continue;
-        const reply = await handleMessage(psid, text);
+        const text = (event.message && event.message.text) || (event.postback && (event.postback.title || event.postback.payload));
+        if (!psid || !text || (event.message && event.message.is_echo)) continue;
+        const reply = await handleMessage(psid, String(text));
         await sendText(psid, reply);
       }
     }
   } catch (e) { console.error("Webhook processing error:", e); }
+});
+
+// Upload product image from phone/computer to permanent Cloudinary storage.
+app.post("/api/products/:id/image", adminOnly, imageUpload.single("image"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "Misafidiana sary JPEG, PNG na WEBP (max 10 MB)." });
+    const products = await query("SELECT id FROM products WHERE id=?", [req.params.id]);
+    if (!products.length) return res.status(404).json({ error: "Produit tsy hita." });
+    const uploaded = await uploadBuffer(req.file.buffer, "messenger-commerce/products");
+    await query("UPDATE products SET image_url=? WHERE id=?", [uploaded.secure_url, req.params.id]);
+    res.json({ ok: true, image_url: uploaded.secure_url });
+  } catch (e) { console.error("Product image upload:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny upload sary." }); }
+});
+
+app.post("/api/posters/generate", adminOnly, async (req, res) => {
+  try {
+    if (!cloudReady()) return res.status(503).json({ error: "CLOUDINARY_URL tsy mbola napetraka ao amin’ny Render." });
+    const products = await query("SELECT id,name,description,image_url,price_display FROM products WHERE id=? AND is_active=1", [req.body.productId]);
+    if (!products.length) return res.status(404).json({ error: "Produit tsy hita na tsy actif." });
+    await cleanupExpiredPosters();
+    const poster = await generatePoster(products[0]);
+    res.json({ ok: true, poster, note: "Affiche IA voatahiry. Ho voafafa automatique rehefa afaka 30 andro." });
+  } catch (e) { console.error("AI poster generation:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny génération image IA." }); }
+});
+app.get("/api/posters", adminOnly, async (req, res) => {
+  try { await cleanupExpiredPosters(); res.json(await query("SELECT id,product_id,title,image_url,created_at,expires_at FROM poster_assets ORDER BY id DESC LIMIT 50")); }
+  catch (e) { res.status(500).json({ error: "Tsy afaka naka ny historique affiche." }); }
+});
+app.delete("/api/posters/:id", adminOnly, async (req, res) => {
+  try {
+    const rows = await query("SELECT id,public_id FROM poster_assets WHERE id=?", [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: "Affiche tsy hita." });
+    const { v2: cloudinary } = require("cloudinary");
+    cloudinary.config({ secure: true });
+    await cloudinary.uploader.destroy(rows[0].public_id, { resource_type: "image", invalidate: true });
+    await query("DELETE FROM poster_assets WHERE id=?", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { console.error("Poster delete:", e); res.status(500).json({ error: "Tsy nahomby ny famafana affiche." }); }
 });
 
 app.get("/api/products", adminOnly, async (req, res) => {
@@ -279,5 +369,8 @@ app.post("/api/test-message", adminOnly, async (req, res) => {
 const port = Number(process.env.PORT || 3000);
 if (require.main === module) {
   app.listen(port, () => console.log(`Commerce bot running on http://localhost:${port}`));
+  // Best-effort cleanup every 6 hours; expired posters are also cleaned on poster API calls.
+  cleanupExpiredPosters().catch(e => console.error("Initial poster cleanup:", e.message));
+  setInterval(() => cleanupExpiredPosters().catch(e => console.error("Scheduled poster cleanup:", e.message)), 6 * 60 * 60 * 1000).unref();
 }
 module.exports = app;
