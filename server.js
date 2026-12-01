@@ -331,12 +331,22 @@ app.put("/api/products/:id", adminOnly, async (req, res) => {
   const fields = ["name","description","image_url","product_url","facebook_post_id","price_display","price_minimum","stock","is_active"];
   const updates = fields.filter(k => req.body[k] !== undefined);
   if (!updates.length) return res.status(400).json({ error: "Tsy misy zavatra hovaina." });
-  await query(`UPDATE products SET ${updates.map(k => `${k}=?`).join(",")} WHERE id=?`, [...updates.map(k=>req.body[k]), req.params.id]);
+  if (req.body.name !== undefined && !String(req.body.name).trim()) return res.status(400).json({ error: "Anaran'ny produit ilaina." });
+  for (const key of ["price_display","price_minimum","stock"]) {
+    if (req.body[key] !== undefined && (!Number.isFinite(Number(req.body[key])) || Number(req.body[key]) < 0 || (key === "stock" && !Number.isInteger(Number(req.body[key]))))) return res.status(400).json({ error: `Valeur ${key} tsy mety.` });
+  }
+  if (req.body.is_active !== undefined && ![0,1,false,true].includes(req.body.is_active)) return res.status(400).json({ error: "Statut produit tsy mety." });
+  const result = await query(`UPDATE products SET ${updates.map(k => `${k}=?`).join(",")} WHERE id=?`, [...updates.map(k=>k === "name" ? String(req.body[k]).trim() : req.body[k]), req.params.id]);
+  const exists = await query("SELECT id FROM products WHERE id=?", [req.params.id]);
+  if (!exists.length) return res.status(404).json({ error: "Produit tsy hita." });
   res.json({ ok: true });
 });
 app.delete("/api/products/:id", adminOnly, async (req, res) => {
+  // Soft delete: preserve foreign-key links, carts, order history and campaign history.
+  const exists = await query("SELECT id FROM products WHERE id=?", [req.params.id]);
+  if (!exists.length) return res.status(404).json({ error: "Produit tsy hita." });
   await query("UPDATE products SET is_active=0 WHERE id=?", [req.params.id]);
-  res.json({ ok: true });
+  res.json({ ok: true, deleted: "deactivated", note: "Produit natao inactif; voatahiry ny commandes sy historique." });
 });
 app.get("/api/orders", adminOnly, async (req, res) => {
   res.json(await query("SELECT * FROM orders ORDER BY created_at DESC LIMIT 100"));
