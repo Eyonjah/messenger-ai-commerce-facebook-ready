@@ -29,29 +29,30 @@
       <input id="price" type="number" placeholder="Prix affiché (Ar) *">
       <input id="min" type="number" placeholder="Prix minimum (tsy aseho client)">
       <input id="stock" type="number" placeholder="Stock">
-      <input id="image" placeholder="URL sary (optionnel)">
-      <label>Sary avy amin’ny téléphone/PC <input id="productPhoto" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <input id="image" placeholder="URL HTTPS sary (raha efa manana lien)">
+      <label>Sary an'ity produit ity * <input id="productPhoto" type="file" accept="image/png,image/jpeg,image/webp"></label>
       <input id="link" placeholder="Lien produit">
       <input id="post" placeholder="Facebook post ID">
     </div>
     <input id="desc" style="width:95%" placeholder="Description">
     <button onclick="addProduct()">Enregistrer produit</button>
   </section>
-  <section class="card"><h2>Produits</h2><div id="products">Tsindrio Midira / Refresh.</div></section>
+  <section class="card"><h2>Produits sy sariny</h2><p class="muted">Produit tsirairay dia manana sary raikitra. Ampidiro indray mandeha ny sariny; io foana no ampiasaina amin'ny affiche sy publicité rehetra momba azy. Azonao soloina rehefa ilaina.</p><div id="products">Tsindrio Midira / Refresh.</div></section>
   <section class="card"><h2>Mes groupes Facebook</h2>
     <p class="muted">Ampidiro indray mandeha ny anaran'ny groupe sy ny lien. Tsy manao publication automatique ao amin'ny groupes ny API Meta; ny dashboard no manomana texte/sary ary manokatra ny groupe mba ianao no manindry Publier.</p>
     <div class="grid"><input id="groupName" placeholder="Anaran'ny groupe"><input id="groupUrl" placeholder="Lien Facebook du groupe"><input id="groupCategory" placeholder="Catégorie (Mode, High-tech...)" value="Général"></div>
     <button onclick="addGroup()">Ajouter groupe</button><div id="groups"></div>
   </section>
   <section class="card"><h2>IA Publicité</h2>
-    <p class="muted">Safidio ny produit, mamorona texte amin'ny Gemini, amboary raha ilaina, dia tehirizo ho campagne. Afaka misafidy groupe tsirairay na ny rehetra ianao.</p>
+    <p class="muted">Safidio ny produit. Ny Gemini no manoratra ny texte publicitaire; ny sarin'ilay produit efa voatahiry no ampiasaina foana amin'ny affiche. Tsy mampiasa Gemini Image intsony ity rafitra ity.</p>
     <div class="grid"><select id="campaignProduct"><option value="">-- Produit --</option></select><select id="campaignTone"><option value="manintona">Manintona</option><option value="professionnel">Professionnel</option><option value="promotion">Promotion</option><option value="luxe">Luxe</option><option value="jeune">Jeune</option></select><select id="campaignLanguage"><option>Malagasy</option><option>Français</option><option>Malagasy sy Français</option></select></div>
     <button onclick="generateAd()">✨ Mamorona texte amin'ny IA</button>
     <input id="adTitle" placeholder="Titre publicité" style="width:95%"><textarea id="adCopy" rows="5" style="width:95%" placeholder="Texte publicitaire"></textarea><input id="adTags" placeholder="#hashtags" style="width:95%">
-    <h3>AI Creative Designer — Affiche 1080 × 1350</h3>
-    <p><label>Ajouter/remplacer la photo du produit choisi <input id="posterProductPhoto" type="file" accept="image/png,image/jpeg,image/webp"></label> <button onclick="uploadPosterProductPhoto()">Envoyer la photo</button></p>
-    <p class="muted">Gemini mamorona décor sy style vaovao ho an’ny affiche. Ny titre sy ny prix tena izy dia ampidirin’ny serveur aorian’izay mba tsy hovain’ny IA. Mila GEMINI_API_KEY sy CLOUDINARY_URL.</p>
-    <button onclick="makeCreative()">✨ Générer une affiche IA</button>
+    <h3>Affiche automatique — 1080 × 1350</h3>
+    <div id="selectedProductImage" class="muted">Safidio aloha ny produit hijerena ny sariny.</div>
+    <p><label>Modifier la photo du produit choisi <input id="posterProductPhoto" type="file" accept="image/png,image/jpeg,image/webp"></label> <button onclick="uploadPosterProductPhoto()">Enregistrer / remplacer la photo</button></p>
+    <p class="muted">Ny sary tena an'ilay produit no ampiasaina. Ny serveur no manampy ny anarana sy ny vidiny marina, tsy misy génération image Gemini. Ny affiche vita dia tehirizina 30 andro; ny sary produit dia mitoetra.</p>
+    <button onclick="makeCreative()">Créer l'affiche avec la photo du produit</button>
     <div id="posterStatus" class="muted"></div>
     <img id="posterPreview" alt="Aperçu affiche IA" style="display:none;width:min(100%,420px);border-radius:12px;margin-top:12px">
     <p><a id="posterDownload" href="#" download="affiche-publicitaire.png" style="display:none">Télécharger l’affiche PNG</a></p>
@@ -70,13 +71,17 @@
       try{
         const [p,o,s,g,c,posters]=await Promise.all([api('/api/products'),api('/api/orders'),api('/api/payment-sms'),api('/api/groups'),api('/api/campaigns'),api('/api/posters')]);
         $('status').textContent='Connecté';
+        window.productsData=p;
+        const oldProduct=$('campaignProduct').value;
         $('campaignProduct').innerHTML='<option value="">-- Produit --</option>'+p.filter(x=>x.is_active&&x.stock>0).map(x=>`<option value="${x.id}">${esc(x.name)} — ${x.price_display} Ar</option>`).join('');
+        if(oldProduct && p.some(x=>String(x.id)===oldProduct && x.is_active && x.stock>0)) $('campaignProduct').value=oldProduct;
+        showSelectedProductImage();
         $('groups').innerHTML=g.map(x=>`<span class="groupitem">${esc(x.name)} (${esc(x.category)}) <a href="${esc(x.group_url)}" target="_blank" rel="noopener">Sokafy</a> <button onclick="deleteGroup(${x.id})">×</button></span>`).join('')||'Mbola tsy misy groupe.';
         $('groupPicker').innerHTML=g.filter(x=>x.is_active).map(x=>`<label class="groupitem"><input type="checkbox" value="${x.id}">${esc(x.name)}</label>`).join('')||'Ampidiro aloha ny groupe.';
         $('campaigns').innerHTML=c.map(x=>`<article class="groupitem"><b>${esc(x.title)}</b> — ${esc(x.product_name)}<p>${esc(x.copy_text)}</p><small>${x.target_mode==='all'?'Groupe rehetra':x.groups.map(g=>esc(g.name)).join(', ')}</small><p>${x.groups.map(g=>`<a target="_blank" rel="noopener" href="${esc(g.group_url)}">${esc(g.name)}</a>`).join(' · ')}</p><button onclick="copyAd(${x.id})">Copier texte</button> ${x.page_post_id?'<small>Page: publié ('+esc(x.page_post_id)+')</small>':`<button onclick="publishPage(${x.id})">Publier sur ma Page</button>`}</article>`).join('')||'Mbola tsy misy campagne.';
         window.campaignData=c;
         renderPosters(posters);
-        $('products').innerHTML='<table><tr><th>ID</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td></tr>`).join('')+'</table>';
+        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Sary</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Enregistrer</button></td></tr>`).join('')+'</table>';
         $('orders').innerHTML='<table><tr><th>Référence</th><th>Client PSID</th><th>Total</th><th>Statut</th><th>Action</th></tr>'+o.map(x=>`<tr><td>${esc(x.order_code)}</td><td>${esc(x.psid)}</td><td>${x.total} Ar</td><td>${x.status}</td><td>${x.status==='pending_payment'?`<button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>`:''}</td></tr>`).join('')+'</table>';
         $('smsInbox').innerHTML='<table><tr><th>Date</th><th>Sender</th><th>SMS</th><th>Statut</th><th>Action</th></tr>'+s.map(x=>`<tr><td>${esc(x.received_at)}</td><td>${esc(x.sender)}</td><td>${esc(x.message_text)}</td><td>${esc(x.review_status)}</td><td>${x.review_status==='new'?`<button onclick="linkSms(${x.id})">Associer à une commande</button>`:''}</td></tr>`).join('')+'</table>';
       }catch(e){$('status').textContent=e.message}
@@ -84,12 +89,26 @@
     function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
     async function addProduct(){
       try{
-        const d=await api('/api/products',{method:'POST',body:JSON.stringify({name:$('name').value,price_display:Number($('price').value),price_minimum:Number($('min').value||0),stock:Number($('stock').value||0),image_url:$('image').value,product_url:$('link').value,facebook_post_id:$('post').value,description:$('desc').value})});
         const file=$('productPhoto').files[0];
+        if(!file && !$('image').value.trim()) throw Error('Tsy maintsy ampidirina ny sarin’ity produit ity na URL HTTPS public.');
+        const d=await api('/api/products',{method:'POST',body:JSON.stringify({name:$('name').value,price_display:Number($('price').value),price_minimum:Number($('min').value||0),stock:Number($('stock').value||0),image_url:$('image').value,product_url:$('link').value,facebook_post_id:$('post').value,description:$('desc').value})});
         if(file){const fd=new FormData();fd.append('image',file);const r=await fetch('/api/products/'+d.id+'/image',{method:'POST',headers:{'x-admin-token':$('token').value},body:fd});const result=await r.json();if(!r.ok)throw Error(result.error||'Upload image failed');}
-        alert('Produit voatahiry');$('productPhoto').value='';loadAll();
+        alert('Produit sy sariny voatahiry');$('productPhoto').value='';loadAll();
       }catch(e){alert(e.message)}
     }
+    async function replaceProductImage(id){
+      const file=$('replaceImage-'+id).files[0];
+      if(!file)return alert('Misafidiana sary aloha.');
+      if(!confirm('Hanolo ny sary raikitra an’ity produit ity ve ianao?'))return;
+      try{const fd=new FormData();fd.append('image',file);const r=await fetch('/api/products/'+id+'/image',{method:'POST',headers:{'x-admin-token':$('token').value},body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');alert('Sary produit nohavaozina. Io sary vaovao io no ampiasaina amin’ny publicité manaraka.');loadAll();}catch(e){alert(e.message)}
+    }
+    function showSelectedProductImage(){
+      const id=$('campaignProduct').value;
+      const product=(window.productsData||[]).find(x=>String(x.id)===String(id));
+      if(!product){$('selectedProductImage').innerHTML='Safidio aloha ny produit hijerena ny sariny.';return;}
+      $('selectedProductImage').innerHTML=product.image_url?`<img src="${esc(product.image_url)}" alt="Sary ${esc(product.name)}" style="display:block;width:min(100%,260px);max-height:260px;object-fit:contain;background:#f8fafc;border-radius:12px;margin:8px 0"><b>${esc(product.name)}</b> — Sary efa voatahiry`: `<b>${esc(product.name)}</b> — Tsy mbola manana sary. Ampidiro aloha ny sariny.`;
+    }
+    $('campaignProduct').addEventListener('change',showSelectedProductImage);
     async function addGroup(){try{await api('/api/groups',{method:'POST',body:JSON.stringify({name:$('groupName').value,group_url:$('groupUrl').value,category:$('groupCategory').value})});$('groupName').value='';$('groupUrl').value='';loadAll()}catch(e){alert(e.message)}}
     async function deleteGroup(id){if(!confirm('Hamafa ity groupe ity?'))return;try{await api('/api/groups/'+id,{method:'DELETE'});loadAll()}catch(e){alert(e.message)}}
     function toggleGroupPicker(){const mode=document.querySelector('input[name="targetMode"]:checked').value;$('groupPicker').hidden=mode!=='selected'}
@@ -97,16 +116,18 @@
     async function uploadPosterProductPhoto(){
       const id=$('campaignProduct').value, file=$('posterProductPhoto').files[0];
       if(!id)return alert('Misafidiana produit aloha.');if(!file)return alert('Misafidiana sary aloha.');
-      try{const fd=new FormData();fd.append('image',file);const r=await fetch('/api/products/'+id+'/image',{method:'POST',headers:{'x-admin-token':$('token').value},body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');$('posterStatus').textContent='Sary produit voatahiry ao amin’ny Cloudinary.';$('posterProductPhoto').value='';}catch(e){alert(e.message)}
+      try{const fd=new FormData();fd.append('image',file);const r=await fetch('/api/products/'+id+'/image',{method:'POST',headers:{'x-admin-token':$('token').value},body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');$('posterStatus').textContent='Sary raikitra an’ilay produit voatahiry ao Cloudinary.';$('posterProductPhoto').value='';await loadAll();$('campaignProduct').value=String(id);showSelectedProductImage();}catch(e){alert(e.message)}
     }
     async function makeCreative(){
       const id=$('campaignProduct').value;if(!id)return alert('Misafidiana produit.');
-      $('posterStatus').textContent='Miandry ny génération IA… Mety haharitra segondra maromaro.';
+      const product=(window.productsData||[]).find(x=>String(x.id)===String(id));
+      if(!product || !product.image_url)return alert('Tsy mbola manana sary ity produit ity. Ampidiro aloha ny sariny.');
+      $('posterStatus').textContent='Mamorona affiche avy amin’ny sarin’ilay produit…';
       try{
         const d=await api('/api/posters/generate',{method:'POST',body:JSON.stringify({productId:Number(id)})});
         $('posterPreview').src=d.poster.image_url;$('posterPreview').style.display='block';
         $('posterDownload').href=d.poster.image_url;$('posterDownload').style.display='inline';
-        $('posterStatus').textContent=d.note+' Expiration: '+new Date(d.poster.expires_at).toLocaleString();
+        $('posterStatus').textContent=d.note+' Expiration affiche: '+new Date(d.poster.expires_at).toLocaleString();
         const posters=await api('/api/posters');renderPosters(posters);
       }catch(e){$('posterStatus').textContent=e.message;alert(e.message)}
     }
