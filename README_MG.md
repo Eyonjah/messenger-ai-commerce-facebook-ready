@@ -214,7 +214,7 @@ Le Dashboard inclut maintenant:
 
 **Limitation Meta:** tsy manao publication automatique ao amin'ny Facebook Groups ity version ity; ny dashboard no manomana ny texte/sary, mitahiry ny liens ary mamela anao hanokatra ny groupes sy hanao publication manual. Ny publication automatique amin'ny Facebook Page kosa dia ampidirina: mila Page access token sy permissions Meta (`pages_manage_posts`, `pages_read_engagement`, `pages_show_list`) ary App Review raha takian'i Meta.
 
-**Images:** le visuel est un montage local navigateur (photo produit + titre + prix), pas une image générée par Gemini. Pour une image sans fond ou une création graphique IA, il faudra intégrer un service de génération d'images séparé.
+**Images:** le visuel publicitaire est composé côté serveur à partir de la photo permanente du produit, avec son nom et son prix exacts. Aucune API de génération d’image Gemini n’est appelée.
 
 ## Installation complète A à Z (Windows local puis VPS Ubuntu)
 
@@ -267,26 +267,32 @@ Pour une base déjà créée avant cette mise à jour, exécuter une seule fois 
 Variables Render à définir pour Meta : `PAGE_ACCESS_TOKEN`, `META_APP_SECRET`, `VERIFY_TOKEN`, `META_GRAPH_VERSION=v27.0` et éventuellement `META_PAGE_ID`. Ne jamais placer ces secrets dans GitHub. La publication Page utilise l'URL HTTPS de l'image produit si elle existe; Facebook doit pouvoir accéder publiquement à cette image.
 
 
-## AI Creative Designer sy fitahirizana affiche 30 andro
+## Sary produit raikitra sy affiche automatique 30 andro
 
-### Variables vaovao ao amin'ny Render
-- `GEMINI_IMAGE_MODEL=gemini-2.5-flash-image`
-- `CLOUDINARY_URL=cloudinary://API_KEY:API_SECRET@CLOUD_NAME` (aza apetraka ao amin'ny GitHub; Render Environment Variables ihany).
+### Fonctionnement
+- Chaque produit doit avoir sa propre photo dans `products.image_url`.
+- Ajoutez la photo depuis le formulaire produit ou depuis le bouton de remplacement dans la liste des produits.
+- La photo est envoyée vers Cloudinary et son URL est conservée dans la ligne du produit. Elle reste disponible jusqu’à remplacement ou suppression du produit/du fichier Cloudinary.
+- À chaque création d’affiche, le serveur reprend automatiquement la photo enregistrée pour ce produit et ajoute le nom exact ainsi que le prix exact dans un format 1080 × 1350.
+- Gemini est utilisé uniquement pour rédiger le texte publicitaire (`GEMINI_MODEL`), pas pour générer des images.
+- Les affiches finales sont stockées dans Cloudinary et enregistrées dans `poster_assets` pour 30 jours. La photo source du produit n’est pas supprimée après 30 jours.
 
-Mila compte Cloudinary ianao haka ny Cloud name, API Key ary API Secret. Ny Gemini no mamorona ny sary/fond; ny serveur no manampy ny anaran'ny produit sy ny prix tena izy mba tsy hiova noho ny génération IA.
+### Variables Render
+- Garder `CLOUDINARY_URL=cloudinary://API_KEY:API_SECRET@CLOUD_NAME`.
+- Garder `GEMINI_API_KEY` et `GEMINI_MODEL` pour la rédaction des textes.
+- `GEMINI_IMAGE_MODEL` n’est plus nécessaire et peut être supprimée de Render.
 
 ### Migration database
-Ataovy backup aloha ny base de données. Avy eo alefaso indray mandeha ao amin'ny TiDB SQL Editor ny `migration_ai_posters.sql`. Mamorona table `poster_assets` izy io.
+La migration `migration_ai_posters.sql` reste nécessaire pour créer `poster_assets`, qui conserve les affiches composées pendant 30 jours. Si elle a déjà été exécutée, ne la relancez pas.
 
-Raha mbola tsy nampandeha `migration_facebook_page_publish.sql` ianao, ary mbola tsy misy `page_post_id` sy `page_published_at` ao amin'ny `ad_campaigns`, alefaso koa io migration io. Aza averina raha efa misy ireo colonnes ireo.
+### Utilisation
+1. Ouvrez le dashboard et connectez-vous avec `ADMIN_TOKEN`.
+2. Chaque nouveau produit doit avoir une photo (fichier JPEG/PNG/WEBP ou URL HTTPS publique).
+3. Pour un produit existant sans photo, utilisez le bouton de remplacement dans la liste des produits ou sélectionnez-le dans la section Publicité et envoyez sa photo.
+4. Sélectionnez le produit : sa photo enregistrée apparaît automatiquement.
+5. Cliquez sur `Créer l'affiche avec la photo du produit`. Le serveur compose l’affiche avec cette même photo, le nom et le prix exacts.
+6. Rédigez le texte avec Gemini, puis enregistrez la campagne. La publication Facebook Page utilise la dernière affiche encore valide, sinon la photo du produit.
 
-### Fomba fampiasana
-1. Ampidiro ao amin'ny Render ny `GEMINI_IMAGE_MODEL` sy `CLOUDINARY_URL`.
-2. Deploy indray ny application.
-3. Ao amin'ny dashboard, mifidiana produit ary ampidiro sary avy amin'ny PC/téléphone, na ampidiro URL HTTPS.
-4. Tsindrio `✨ Générer une affiche IA`.
-5. Misintona PNG na mitahiry campagne. Ny Page publish dia mampiasa ny affiche farany mbola tsy lany daty.
+Les affiches composées expirent après 30 jours et sont nettoyées au démarrage, périodiquement et lors des appels de gestion. Si Render dort ou est arrêté, le nettoyage peut attendre le prochain réveil ou appel. Les photos sources des produits restent conservées.
 
-Ny affiche dia voatondro ho lany daty rehefa afaka 30 andro. Misy fanadiovana automatique rehefa mandeha ny serveur (isaky ny 6 ora) ary rehefa jerena/foronina ny affiches. Raha maty na matory ela ny service, dia ho voafafa amin'ny fangatahana manaraka rehefa mifoha indray izy; tsy antoka famafana amin'ny segondra marina izany. Ny sary source an'ny produit dia tsy voafafa amin'io 30 andro io.
-
-**Saran'ny API:** ny génération image Gemini dia mety handany quota na vola arakaraka ny plan sy ny model ampiasaina. Cloudinary koa manana fetra amin'ny free plan. Tsy azo antoka fa maimaim-poana tsy misy fetra ireo.
+**Coûts et quotas:** aucune requête Gemini Image n’est effectuée. Gemini texte conserve ses propres quotas/coûts. Cloudinary conserve les limites de son offre gratuite ou payante.
