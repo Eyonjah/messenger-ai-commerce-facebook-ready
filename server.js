@@ -3,7 +3,7 @@ const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
 const { query } = require("./db");
-const { answerWithGemini } = require("./gemini");
+const { answerWithGemini, generateContentWithRetry, isTemporaryGeminiError } = require("./gemini");
 const { sendText } = require("./messenger");
 const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid } = require("./commerce");
 const multer = require("multer");
@@ -173,12 +173,18 @@ app.post("/api/campaigns/generate", adminOnly, async (req, res) => {
     if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: "GEMINI_API_KEY tsy voa-configurer." });
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const prompt = `Manorata publicité Facebook amin'ny ${language}, ton ${tone}. Produit: ${product.name}. Description: ${product.description || "tsy misy"}. Prix exact: ${Number(product.price_display).toLocaleString("fr-FR")} Ar. Stock: ${product.stock}. Mamoròna titre fohy, texte mazava misy appel à l'action, ary hashtags. Aza mamorona remise, livraison gratuite, garantie na tolotra tsy voalaza. Asehoy mazava ny prix. Valio JSON: {"title":"...","copy":"...","hashtags":"..."}.`;
-    const result = await ai.models.generateContent({ model: process.env.GEMINI_MODEL || "gemini-3.8-flash", contents: prompt });
+    const result = await generateContentWithRetry(ai, { model: process.env.GEMINI_MODEL || "gemini-3.8-flash", contents: prompt });
     let raw = result.text || "";
     raw = raw.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
     const data = JSON.parse(raw);
     res.json(data);
-  } catch (e) { console.error("Campaign generation:", e); res.status(500).json({ error: "Tsy nahomby ny famoronana publicité IA. Andramo indray." }); }
+  } catch (e) {
+    console.error("Campaign generation:", e);
+    if (isTemporaryGeminiError(e)) {
+      return res.status(503).json({ error: "Mbola be fangatahana ny Gemini amin'izao. Efa naverina ho azy in-3 ny fangatahana; andramo indray afaka kelikely." });
+    }
+    res.status(500).json({ error: "Tsy nahomby ny famoronana publicité IA. Jereo ny logs na andramo indray." });
+  }
 });
 app.post("/api/campaigns", adminOnly, async (req, res) => {
   const { productId, title, copy_text, hashtags="", target_mode="all", groupIds=[] } = req.body || {};
