@@ -183,6 +183,9 @@ app.post("/api/campaigns/generate", adminOnly, async (req, res) => {
 app.post("/api/campaigns", adminOnly, async (req, res) => {
   const { productId, title, copy_text, hashtags="", target_mode="all", groupIds=[] } = req.body || {};
   if (!productId || !title || !copy_text) return res.status(400).json({ error: "Produit, titre ary texte ilaina." });
+  const productRows = await query("SELECT id,image_url FROM products WHERE id=? AND is_active=1", [productId]);
+  if (!productRows.length) return res.status(404).json({ error: "Produit tsy hita na tsy actif." });
+  if (!productRows[0].image_url) return res.status(400).json({ error: "Tsy mbola manana sary ity produit ity. Ampidiro aloha ny sariny vao mitahiry publicité." });
   if (!['all','selected'].includes(target_mode)) return res.status(400).json({ error: "target_mode invalid." });
   if (target_mode === 'selected' && !groupIds.length) return res.status(400).json({ error: "Misafidiana groupe iray farafahakeliny." });
   const result = await query("INSERT INTO ad_campaigns (product_id,title,copy_text,hashtags,target_mode,status) VALUES (?,?,?,?,?,'ready')", [productId,title,copy_text,hashtags,target_mode]);
@@ -291,9 +294,10 @@ app.post("/api/posters/generate", adminOnly, async (req, res) => {
     const products = await query("SELECT id,name,description,image_url,price_display FROM products WHERE id=? AND is_active=1", [req.body.productId]);
     if (!products.length) return res.status(404).json({ error: "Produit tsy hita na tsy actif." });
     await cleanupExpiredPosters();
+    if (!products[0].image_url) return res.status(400).json({ error: "Tsy mbola manana sary ity produit ity. Ampidiro aloha ny sariny." });
     const poster = await generatePoster(products[0]);
-    res.json({ ok: true, poster, note: "Affiche IA voatahiry. Ho voafafa automatique rehefa afaka 30 andro." });
-  } catch (e) { console.error("AI poster generation:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny génération image IA." }); }
+    res.json({ ok: true, poster, note: "Affiche noforonina avy amin’ny sarin’ity produit ity. Ny affiche voatahiry dia ho voafafa rehefa afaka 30 andro; ny sary produit kosa mitoetra." });
+  } catch (e) { console.error("Product poster creation:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny famoronana affiche." }); }
 });
 app.get("/api/posters", adminOnly, async (req, res) => {
   try { await cleanupExpiredPosters(); res.json(await query("SELECT id,product_id,title,image_url,created_at,expires_at FROM poster_assets ORDER BY id DESC LIMIT 50")); }
