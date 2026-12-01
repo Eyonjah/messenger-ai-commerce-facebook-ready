@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="mg">
 <head>
@@ -5,23 +6,51 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Messenger Commerce Bot</title>
   <style>
+    *{box-sizing:border-box}
     body{font:15px system-ui;margin:0;background:#f4f6fa;color:#172033}
     main{max-width:1000px;margin:35px auto;padding:0 18px}
     .card{background:white;padding:20px;border-radius:14px;margin:14px 0;box-shadow:0 3px 15px #15254a12}
-    h1{font-size:25px} input,button{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px}
-    button{background:#175cd3;color:white;border:0;cursor:pointer} table{width:100%;border-collapse:collapse}
-    td,th{text-align:left;padding:9px;border-bottom:1px solid #e8ebf1} small{color:#657085}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px} textarea,select{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px;max-width:100%} .muted{color:#657085;font-size:13px}.groupitem{display:inline-block;background:#f1f4f9;padding:7px;border-radius:8px;margin:4px}
+    h1{font-size:25px}
+    h2{font-size:21px}
+    input,button{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px;max-width:100%}
+    button{background:#175cd3;color:white;border:0;cursor:pointer}
+    button:hover{background:#1049aa}
+    table{width:100%;border-collapse:collapse;display:block;overflow-x:auto}
+    td,th{text-align:left;padding:9px;border-bottom:1px solid #e8ebf1;white-space:nowrap}
+    small{color:#657085}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
+    textarea,select{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px;max-width:100%}
+    .muted{color:#657085;font-size:13px}
+    .groupitem{display:inline-block;background:#f1f4f9;padding:7px;border-radius:8px;margin:4px}
+    .creative-tools{background:#f8faff;border:1px solid #e2e8f0;padding:15px;border-radius:12px;margin:12px 0}
+    .preview{width:100%;max-width:220px;max-height:260px;object-fit:contain;border-radius:10px;display:none;margin:10px 4px;border:1px solid #ddd}
+    .canvas-wrap{max-width:420px;margin:15px auto;text-align:center}
+    #adCanvas{width:100%;height:auto;border-radius:12px;background:#eee;box-shadow:0 5px 20px #15254a20}
+    .action-row{display:flex;gap:8px;flex-wrap:wrap}
+    .action-row button{flex:1;min-width:140px}
+    .file-label{display:inline-block;background:#175cd3;color:white;padding:11px 16px;border-radius:8px;cursor:pointer;margin:4px}
+    .file-label:hover{background:#1049aa}
+    .status{margin-top:10px;color:#475467;font-size:13px}
+    @media(max-width:600px){
+      main{margin:15px auto;padding:0 10px}
+      .card{padding:14px}
+      h1{font-size:22px}
+    }
   </style>
 </head>
-<body><main>
+<body>
+<main>
   <h1>Messenger AI Commerce Bot</h1>
   <p><small>Dashboard tsotra ho an'ny fitantanana produits sy commandes. Ampidiro ny ADMIN_TOKEN.</small></p>
+
   <section class="card">
-    <label>Admin token <input id="token" type="password" placeholder="ADMIN_TOKEN"></label>
+    <label>Admin token
+      <input id="token" type="password" placeholder="ADMIN_TOKEN">
+    </label>
     <button onclick="loadAll()">Midira / Refresh</button>
     <span id="status"></span>
   </section>
+
   <section class="card">
     <h2>Ajouter produit</h2>
     <div class="grid">
@@ -36,61 +65,716 @@
     <input id="desc" style="width:95%" placeholder="Description">
     <button onclick="addProduct()">Enregistrer produit</button>
   </section>
-  <section class="card"><h2>Produits</h2><div id="products">Tsindrio Midira / Refresh.</div></section>
-  <section class="card"><h2>Mes groupes Facebook</h2>
+
+  <section class="card">
+    <h2>Produits</h2>
+    <div id="products">Tsindrio Midira / Refresh.</div>
+  </section>
+
+  <section class="card">
+    <h2>Mes groupes Facebook</h2>
     <p class="muted">Ampidiro indray mandeha ny anaran'ny groupe sy ny lien. Tsy manao publication automatique ao amin'ny groupes ny API Meta; ny dashboard no manomana texte/sary ary manokatra ny groupe mba ianao no manindry Publier.</p>
-    <div class="grid"><input id="groupName" placeholder="Anaran'ny groupe"><input id="groupUrl" placeholder="Lien Facebook du groupe"><input id="groupCategory" placeholder="Catégorie (Mode, High-tech...)" value="Général"></div>
-    <button onclick="addGroup()">Ajouter groupe</button><div id="groups"></div>
+    <div class="grid">
+      <input id="groupName" placeholder="Anaran'ny groupe">
+      <input id="groupUrl" placeholder="Lien Facebook du groupe">
+      <input id="groupCategory" placeholder="Catégorie (Mode, High-tech...)" value="Général">
+    </div>
+    <button onclick="addGroup()">Ajouter groupe</button>
+    <div id="groups"></div>
   </section>
-  <section class="card"><h2>IA Publicité</h2>
-    <p class="muted">Safidio ny produit, mamorona texte amin'ny Gemini, amboary raha ilaina, dia tehirizo ho campagne. Afaka misafidy groupe tsirairay na ny rehetra ianao.</p>
-    <div class="grid"><select id="campaignProduct"><option value="">-- Produit --</option></select><select id="campaignTone"><option value="manintona">Manintona</option><option value="professionnel">Professionnel</option><option value="promotion">Promotion</option><option value="luxe">Luxe</option><option value="jeune">Jeune</option></select><select id="campaignLanguage"><option>Malagasy</option><option>Français</option><option>Malagasy sy Français</option></select></div>
+
+  <section class="card">
+    <h2>IA Publicité</h2>
+    <p class="muted">Safidio ny produit, mamorona texte amin'ny Gemini, amboary raha ilaina, dia tehirizo ho campagne.</p>
+
+    <div class="grid">
+      <select id="campaignProduct">
+        <option value="">-- Produit --</option>
+      </select>
+      <select id="campaignTone">
+        <option value="manintona">Manintona</option>
+        <option value="professionnel">Professionnel</option>
+        <option value="promotion">Promotion</option>
+        <option value="luxe">Luxe</option>
+        <option value="jeune">Jeune</option>
+      </select>
+      <select id="campaignLanguage">
+        <option>Malagasy</option>
+        <option>Français</option>
+        <option>Malagasy sy Français</option>
+      </select>
+    </div>
+
     <button onclick="generateAd()">✨ Mamorona texte amin'ny IA</button>
-    <input id="adTitle" placeholder="Titre publicité" style="width:95%"><textarea id="adCopy" rows="5" style="width:95%" placeholder="Texte publicitaire"></textarea><input id="adTags" placeholder="#hashtags" style="width:95%">
-    <h3>Design sary misy prix</h3><p class="muted">Ny sary vokarina dia affiche tsotra avy amin'ny sary produit, titre ary prix. Mila URL sary azo vakiana amin'ny navigateur.</p><canvas id="adCanvas" width="1080" height="1080" style="width:min(100%,420px);border-radius:12px;background:#eee"></canvas><br><button onclick="makeCreative()">Créer le visuel</button><button onclick="downloadCreative()">Télécharger PNG</button>
-    <h3>Toerana hamoahana</h3><label><input type="radio" name="targetMode" value="all" checked onchange="toggleGroupPicker()"> Groupe rehetra</label><label><input type="radio" name="targetMode" value="selected" onchange="toggleGroupPicker()"> Groupe voafidy</label><div id="groupPicker" hidden></div>
-    <button onclick="saveCampaign()">Enregistrer campagne</button><div id="campaignStatus" class="muted"></div>
+
+    <input id="adTitle" placeholder="Titre publicité" style="width:95%">
+    <textarea id="adCopy" rows="5" style="width:95%" placeholder="Texte publicitaire"></textarea>
+    <input id="adTags" placeholder="#hashtags" style="width:95%">
+
+    <h3>Design affiche publicitaire</h3>
+    <p class="muted">Format professionnel portrait 1080 × 1350. Afaka mampiditra sary avy amin'ny PC na téléphone ianao.</p>
+
+    <div class="creative-tools">
+      <b>1. Safidio ny sary produit</b>
+      <br>
+      <label class="file-label" for="productPhoto">📷 Choisir une photo</label>
+      <input id="productPhoto" type="file" accept="image/*" hidden onchange="previewPhoto(event)">
+
+      <button type="button" onclick="clearPhoto()" style="background:#667085">Esory ny sary</button>
+
+      <div>
+        <img id="photoPreview" class="preview" alt="Aperçu du produit">
+      </div>
+
+      <p class="muted" id="photoStatus">Mbola tsy misy sary voafidy. Azonao ampiasaina koa ny URL sary ao amin'ny produit.</p>
+    </div>
+
+    <div class="creative-tools">
+      <b>2. Safidy design</b>
+      <div class="grid">
+        <select id="designStyle">
+          <option value="dark">Élégant noir et or</option>
+          <option value="blue">Professionnel bleu</option>
+          <option value="pink">Moderne rose</option>
+          <option value="green">Nature vert</option>
+          <option value="orange">Promotion orange</option>
+        </select>
+        <input id="posterBadge" placeholder="Texte promotion (ex: PROMO)">
+      </div>
+    </div>
+
+    <b>3. Aperçu de l'affiche</b>
+    <div class="canvas-wrap">
+      <canvas id="adCanvas" width="1080" height="1350"></canvas>
+    </div>
+
+    <div class="action-row">
+      <button onclick="makeCreative()">Créer le visuel</button>
+      <button onclick="downloadCreative()">Télécharger PNG</button>
+    </div>
+    <div id="campaignStatus" class="status"></div>
+
+    <h3>Toerana hamoahana</h3>
+    <label>
+      <input type="radio" name="targetMode" value="all" checked onchange="toggleGroupPicker()">
+      Groupe rehetra
+    </label>
+    <label>
+      <input type="radio" name="targetMode" value="selected" onchange="toggleGroupPicker()">
+      Groupe voafidy
+    </label>
+    <div id="groupPicker" hidden></div>
+
+    <button onclick="saveCampaign()">Enregistrer campagne</button>
   </section>
-  <section class="card"><h2>Historique publicités</h2><div id="campaigns"></div></section>
-  <section class="card"><h2>Commandes</h2><div id="orders">Tsindrio Midira / Refresh.</div></section>
-  <section class="card"><h2>SMS de paiement reçus</h2><small>Jereo ao amin’ny application MVola/Orange Money/Airtel Money aloha fa tena tafiditra ny vola. Avy eo vao ampifandraiso amin’ny commande.</small><div id="smsInbox">Tsindrio Midira / Refresh.</div></section>
+
+  <section class="card">
+    <h2>Historique publicités</h2>
+    <div id="campaigns"></div>
+  </section>
+
+  <section class="card">
+    <h2>Commandes</h2>
+    <div id="orders">Tsindrio Midira / Refresh.</div>
+  </section>
+
+  <section class="card">
+    <h2>SMS de paiement reçus</h2>
+    <small>Jereo ao amin’ny application MVola/Orange Money/Airtel Money aloha fa tena tafiditra ny vola. Avy eo vao ampifandraiso amin’ny commande.</small>
+    <div id="smsInbox">Tsindrio Midira / Refresh.</div>
+  </section>
+
   <script>
-    const $=id=>document.getElementById(id);
-    const headers=()=>({'Content-Type':'application/json','x-admin-token':$('token').value});
-    async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{...headers(),...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur');return d}
+    const $ = id => document.getElementById(id);
+
+    let selectedPhoto = null;
+    let selectedPhotoUrl = null;
+
+    const headers = () => ({
+      'Content-Type':'application/json',
+      'x-admin-token':$('token').value
+    });
+
+    async function api(url,opts={}){
+      const r = await fetch(url,{
+        ...opts,
+        headers:{...headers(),...(opts.headers||{})}
+      });
+      const d = await r.json();
+      if(!r.ok) throw Error(d.error||'Erreur');
+      return d;
+    }
+
     async function loadAll(){
       try{
-        const [p,o,s,g,c]=await Promise.all([api('/api/products'),api('/api/orders'),api('/api/payment-sms'),api('/api/groups'),api('/api/campaigns')]);
-        $('status').textContent='Connecté';
-        $('campaignProduct').innerHTML='<option value="">-- Produit --</option>'+p.filter(x=>x.is_active&&x.stock>0).map(x=>`<option value="${x.id}">${esc(x.name)} — ${x.price_display} Ar</option>`).join('');
-        $('groups').innerHTML=g.map(x=>`<span class="groupitem">${esc(x.name)} (${esc(x.category)}) <a href="${esc(x.group_url)}" target="_blank" rel="noopener">Sokafy</a> <button onclick="deleteGroup(${x.id})">×</button></span>`).join('')||'Mbola tsy misy groupe.';
-        $('groupPicker').innerHTML=g.filter(x=>x.is_active).map(x=>`<label class="groupitem"><input type="checkbox" value="${x.id}">${esc(x.name)}</label>`).join('')||'Ampidiro aloha ny groupe.';
-        $('campaigns').innerHTML=c.map(x=>`<article class="groupitem"><b>${esc(x.title)}</b> — ${esc(x.product_name)}<p>${esc(x.copy_text)}</p><small>${x.target_mode==='all'?'Groupe rehetra':x.groups.map(g=>esc(g.name)).join(', ')}</small><p>${x.groups.map(g=>`<a target="_blank" rel="noopener" href="${esc(g.group_url)}">${esc(g.name)}</a>`).join(' · ')}</p><button onclick="copyAd(${x.id})">Copier texte</button></article>`).join('')||'Mbola tsy misy campagne.';
-        window.campaignData=c;
-        $('products').innerHTML='<table><tr><th>ID</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td></tr>`).join('')+'</table>';
-        $('orders').innerHTML='<table><tr><th>Référence</th><th>Client PSID</th><th>Total</th><th>Statut</th><th>Action</th></tr>'+o.map(x=>`<tr><td>${esc(x.order_code)}</td><td>${esc(x.psid)}</td><td>${x.total} Ar</td><td>${x.status}</td><td>${x.status==='pending_payment'?`<button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>`:''}</td></tr>`).join('')+'</table>';
-        $('smsInbox').innerHTML='<table><tr><th>Date</th><th>Sender</th><th>SMS</th><th>Statut</th><th>Action</th></tr>'+s.map(x=>`<tr><td>${esc(x.received_at)}</td><td>${esc(x.sender)}</td><td>${esc(x.message_text)}</td><td>${esc(x.review_status)}</td><td>${x.review_status==='new'?`<button onclick="linkSms(${x.id})">Associer à une commande</button>`:''}</td></tr>`).join('')+'</table>';
-      }catch(e){$('status').textContent=e.message}
+        const [p,o,s,g,c] = await Promise.all([
+          api('/api/products'),
+          api('/api/orders'),
+          api('/api/payment-sms'),
+          api('/api/groups'),
+          api('/api/campaigns')
+        ]);
+
+        $('status').textContent = 'Connecté';
+
+        $('campaignProduct').innerHTML =
+          '<option value="">-- Produit --</option>' +
+          p.filter(x=>x.is_active&&x.stock>0)
+            .map(x=>`<option value="${x.id}">${esc(x.name)} — ${x.price_display} Ar</option>`)
+            .join('');
+
+        $('groups').innerHTML =
+          g.map(x=>`
+            <span class="groupitem">
+              ${esc(x.name)} (${esc(x.category)})
+              <a href="${esc(x.group_url)}" target="_blank" rel="noopener">Sokafy</a>
+              <button onclick="deleteGroup(${x.id})">×</button>
+            </span>
+          `).join('') || 'Mbola tsy misy groupe.';
+
+        $('groupPicker').innerHTML =
+          g.filter(x=>x.is_active).map(x=>`
+            <label class="groupitem">
+              <input type="checkbox" value="${x.id}">
+              ${esc(x.name)}
+            </label>
+          `).join('') || 'Ampidiro aloha ny groupe.';
+
+        $('campaigns').innerHTML =
+          c.map(x=>`
+            <article class="groupitem">
+              <b>${esc(x.title)}</b> — ${esc(x.product_name)}
+              <p>${esc(x.copy_text)}</p>
+              <small>${x.target_mode==='all'?'Groupe rehetra':x.groups.map(g=>esc(g.name)).join(', ')}</small>
+              <p>${x.groups.map(g=>`
+                <a target="_blank" rel="noopener" href="${esc(g.group_url)}">${esc(g.name)}</a>
+              `).join(' · ')}</p>
+              <button onclick="copyAd(${x.id})">Copier texte</button>
+            </article>
+          `).join('') || 'Mbola tsy misy campagne.';
+
+        window.campaignData = c;
+
+        $('products').innerHTML =
+          '<table><tr><th>ID</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th></tr>' +
+          p.map(x=>`
+            <tr>
+              <td>${x.id}</td>
+              <td>${esc(x.name)}</td>
+              <td>${x.price_display} Ar</td>
+              <td>${x.stock}</td>
+              <td>${x.is_active?'Actif':'Inactif'}</td>
+            </tr>
+          `).join('') + '</table>';
+
+        $('orders').innerHTML =
+          '<table><tr><th>Référence</th><th>Client PSID</th><th>Total</th><th>Statut</th><th>Action</th></tr>' +
+          o.map(x=>`
+            <tr>
+              <td>${esc(x.order_code)}</td>
+              <td>${esc(x.psid)}</td>
+              <td>${x.total} Ar</td>
+              <td>${esc(x.status)}</td>
+              <td>${x.status==='pending_payment'?`
+                <button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>
+              `:''}</td>
+            </tr>
+          `).join('') + '</table>';
+
+        $('smsInbox').innerHTML =
+          '<table><tr><th>Date</th><th>Sender</th><th>SMS</th><th>Statut</th><th>Action</th></tr>' +
+          s.map(x=>`
+            <tr>
+              <td>${esc(x.received_at)}</td>
+              <td>${esc(x.sender)}</td>
+              <td>${esc(x.message_text)}</td>
+              <td>${esc(x.review_status)}</td>
+              <td>${x.review_status==='new'?`
+                <button onclick="linkSms(${x.id})">Associer à une commande</button>
+              `:''}</td>
+            </tr>
+          `).join('') + '</table>';
+
+      }catch(e){
+        $('status').textContent = e.message;
+      }
     }
-    function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+    function esc(s){
+      return String(s??'').replace(/[&<>"']/g,c=>({
+        '&':'&amp;',
+        '<':'&lt;',
+        '>':'&gt;',
+        '"':'&quot;',
+        "'":'&#39;'
+      }[c]));
+    }
+
     async function addProduct(){
-      try{await api('/api/products',{method:'POST',body:JSON.stringify({name:$('name').value,price_display:Number($('price').value),price_minimum:Number($('min').value||0),stock:Number($('stock').value||0),image_url:$('image').value,product_url:$('link').value,facebook_post_id:$('post').value,description:$('desc').value})});alert('Voatahiry');loadAll()}
-      catch(e){alert(e.message)}
+      try{
+        await api('/api/products',{
+          method:'POST',
+          body:JSON.stringify({
+            name:$('name').value,
+            price_display:Number($('price').value),
+            price_minimum:Number($('min').value||0),
+            stock:Number($('stock').value||0),
+            image_url:$('image').value,
+            product_url:$('link').value,
+            facebook_post_id:$('post').value,
+            description:$('desc').value
+          })
+        });
+        alert('Voatahiry');
+        loadAll();
+      }catch(e){
+        alert(e.message);
+      }
     }
-    async function addGroup(){try{await api('/api/groups',{method:'POST',body:JSON.stringify({name:$('groupName').value,group_url:$('groupUrl').value,category:$('groupCategory').value})});$('groupName').value='';$('groupUrl').value='';loadAll()}catch(e){alert(e.message)}}
-    async function deleteGroup(id){if(!confirm('Hamafa ity groupe ity?'))return;try{await api('/api/groups/'+id,{method:'DELETE'});loadAll()}catch(e){alert(e.message)}}
-    function toggleGroupPicker(){const mode=document.querySelector('input[name="targetMode"]:checked').value;$('groupPicker').hidden=mode!=='selected'}
-    async function generateAd(){try{const productId=$('campaignProduct').value;if(!productId)throw Error('Misafidiana produit.');const d=await api('/api/campaigns/generate',{method:'POST',body:JSON.stringify({productId,tone:$('campaignTone').value,language:$('campaignLanguage').value})});$('adTitle').value=d.title||'';$('adCopy').value=d.copy||'';$('adTags').value=d.hashtags||'';makeCreative()}catch(e){alert(e.message)}}
-    async function makeCreative(){const id=$('campaignProduct').value; if(!id) return alert('Misafidiana produit.');try{const p=await api('/api/products');const x=p.find(z=>String(z.id)===String(id));const c=$('adCanvas'),ctx=c.getContext('2d');ctx.fillStyle='#101828';ctx.fillRect(0,0,1080,1080);ctx.fillStyle='#fdb022';ctx.fillRect(0,0,1080,18);ctx.fillStyle='#fff';ctx.font='bold 58px Arial';ctx.fillText((x.name||'PRODUIT').slice(0,28),65,100);ctx.fillStyle='#fdb022';ctx.font='bold 76px Arial';ctx.fillText(Number(x.price_display).toLocaleString('fr-FR')+' Ar',65,1010);ctx.fillStyle='#fff';ctx.font='36px Arial';ctx.fillText('Commandez maintenant',65,1060);if(x.image_url){await new Promise(resolve=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{const scale=Math.min(900/im.width,760/im.height);const w=im.width*scale,h=im.height*scale;ctx.drawImage(im,(1080-w)/2,150+(760-h)/2,w,h);resolve()};im.onerror=()=>resolve();im.src=x.image_url})}else{ctx.fillStyle='#667085';ctx.font='36px Arial';ctx.fillText('Ajoutez une URL de photo au produit',65,500)}$('campaignStatus').textContent='Visuel vonona. Raha tsy miseho ny sary dia zahao ny URL sy CORS.'}catch(e){alert(e.message)}}
-    function downloadCreative(){const a=document.createElement('a');a.download='publicite-produit.png';a.href=$('adCanvas').toDataURL('image/png');a.click()}
-    async function saveCampaign(){try{const mode=document.querySelector('input[name="targetMode"]:checked').value;const groupIds=[...$('groupPicker').querySelectorAll('input:checked')].map(x=>Number(x.value));const d=await api('/api/campaigns',{method:'POST',body:JSON.stringify({productId:Number($('campaignProduct').value),title:$('adTitle').value,copy_text:$('adCopy').value,hashtags:$('adTags').value,target_mode:mode,groupIds})});$('campaignStatus').textContent='Campagne voatahiry #'+d.id+'. '+d.note;loadAll()}catch(e){alert(e.message)}}
-    function copyAd(id){const c=(window.campaignData||[]).find(x=>x.id===id);if(c)navigator.clipboard.writeText(c.title+'\n\n'+c.copy_text+'\n\n'+(c.hashtags||'' )).then(()=>alert('Texte copié.'))}
+
+    async function addGroup(){
+      try{
+        await api('/api/groups',{
+          method:'POST',
+          body:JSON.stringify({
+            name:$('groupName').value,
+            group_url:$('groupUrl').value,
+            category:$('groupCategory').value
+          })
+        });
+        $('groupName').value='';
+        $('groupUrl').value='';
+        loadAll();
+      }catch(e){
+        alert(e.message);
+      }
+    }
+
+    async function deleteGroup(id){
+      if(!confirm('Hamafa ity groupe ity?')) return;
+      try{
+        await api('/api/groups/'+id,{method:'DELETE'});
+        loadAll();
+      }catch(e){
+        alert(e.message);
+      }
+    }
+
+    function toggleGroupPicker(){
+      const mode = document.querySelector('input[name="targetMode"]:checked').value;
+      $('groupPicker').hidden = mode !== 'selected';
+    }
+
+    async function generateAd(){
+      try{
+        const productId = $('campaignProduct').value;
+        if(!productId) throw Error('Misafidiana produit.');
+
+        const d = await api('/api/campaigns/generate',{
+          method:'POST',
+          body:JSON.stringify({
+            productId,
+            tone:$('campaignTone').value,
+            language:$('campaignLanguage').value
+          })
+        });
+
+        $('adTitle').value = d.title||'';
+        $('adCopy').value = d.copy||'';
+        $('adTags').value = d.hashtags||'';
+
+        makeCreative();
+      }catch(e){
+        alert(e.message);
+      }
+    }
+
+    function previewPhoto(event){
+      const file = event.target.files && event.target.files[0];
+      if(!file) return;
+
+      if(!file.type.startsWith('image/')){
+        alert('Misafidiana fichier image azafady.');
+        event.target.value='';
+        return;
+      }
+
+      if(file.size > 15*1024*1024){
+        alert('Lehibe loatra ilay sary. Ataovy latsaky ny 15 MB.');
+        event.target.value='';
+        return;
+      }
+
+      if(selectedPhotoUrl){
+        URL.revokeObjectURL(selectedPhotoUrl);
+      }
+
+      selectedPhoto = file;
+      selectedPhotoUrl = URL.createObjectURL(file);
+
+      $('photoPreview').src = selectedPhotoUrl;
+      $('photoPreview').style.display = 'block';
+      $('photoStatus').textContent = 'Sary voafidy: '+file.name;
+
+      $('campaignStatus').textContent =
+        'Sary vonona. Tsindrio Créer le visuel mba hamoronana affiche.';
+    }
+
+    function clearPhoto(){
+      selectedPhoto = null;
+
+      if(selectedPhotoUrl){
+        URL.revokeObjectURL(selectedPhotoUrl);
+        selectedPhotoUrl = null;
+      }
+
+      $('productPhoto').value='';
+      $('photoPreview').src='';
+      $('photoPreview').style.display='none';
+      $('photoStatus').textContent =
+        'Tsy misy sary voafidy. Hampiasaina ny URL sary ao amin’ny produit raha misy.';
+    }
+
+    function roundedRect(ctx,x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.lineTo(x+w-r,y);
+      ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+      ctx.lineTo(x+w,y+h-r);
+      ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+      ctx.lineTo(x+r,y+h);
+      ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+      ctx.lineTo(x,y+r);
+      ctx.quadraticCurveTo(x,y,x+r,y);
+      ctx.closePath();
+    }
+
+    function loadImage(src){
+      return new Promise((resolve,reject)=>{
+        const im = new Image();
+        im.onload = ()=>resolve(im);
+        im.onerror = ()=>reject(Error('Tsy afaka namaky ilay sary.'));
+        if(!src.startsWith('blob:') && !src.startsWith('data:')){
+          im.crossOrigin='anonymous';
+        }
+        im.src=src;
+      });
+    }
+
+    function drawCover(ctx,img,x,y,w,h){
+      const scale = Math.max(w/img.width,h/img.height);
+      const sw = w/scale;
+      const sh = h/scale;
+      const sx = (img.width-sw)/2;
+      const sy = (img.height-sh)/2;
+
+      ctx.save();
+      roundedRect(ctx,x,y,w,h,28);
+      ctx.clip();
+      ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);
+      ctx.restore();
+    }
+
+    function drawWrappedText(ctx,text,x,y,maxWidth,lineHeight,maxLines){
+      const words = String(text||'').split(/\s+/);
+      let line = '';
+      let lines = 0;
+
+      for(const word of words){
+        const test = line ? line+' '+word : word;
+
+        if(ctx.measureText(test).width > maxWidth && line){
+          ctx.fillText(line,x,y+lines*lineHeight);
+          lines++;
+          line=word;
+
+          if(lines>=maxLines) break;
+        }else{
+          line=test;
+        }
+      }
+
+      if(lines<maxLines && line){
+        ctx.fillText(line,x,y+lines*lineHeight);
+      }
+    }
+
+    async function makeCreative(){
+      const id = $('campaignProduct').value;
+
+      if(!id){
+        alert('Misafidiana produit.');
+        return;
+      }
+
+      try{
+        $('campaignStatus').textContent='Mamorona affiche...';
+
+        const products = await api('/api/products');
+        const product = products.find(z=>String(z.id)===String(id));
+
+        if(!product) throw Error('Produit introuvable.');
+
+        const canvas = $('adCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const W=1080;
+        const H=1350;
+
+        const styles = {
+          dark:{
+            bg:'#101828',
+            panel:'#1d2939',
+            accent:'#fdb022',
+            white:'#ffffff',
+            muted:'#d0d5dd'
+          },
+          blue:{
+            bg:'#102a56',
+            panel:'#174078',
+            accent:'#64b5ff',
+            white:'#ffffff',
+            muted:'#dbeafe'
+          },
+          pink:{
+            bg:'#421c39',
+            panel:'#702d59',
+            accent:'#ff9fce',
+            white:'#ffffff',
+            muted:'#ffe4f1'
+          },
+          green:{
+            bg:'#12352c',
+            panel:'#1c5140',
+            accent:'#a3e6b5',
+            white:'#ffffff',
+            muted:'#d1fae5'
+          },
+          orange:{
+            bg:'#692b13',
+            panel:'#913d18',
+            accent:'#ffd166',
+            white:'#ffffff',
+            muted:'#ffedd5'
+          }
+        };
+
+        const style = styles[$('designStyle').value] || styles.dark;
+
+        // Background
+        const gradient = ctx.createLinearGradient(0,0,W,H);
+        gradient.addColorStop(0,style.bg);
+        gradient.addColorStop(1,'#080d18');
+
+        ctx.fillStyle=gradient;
+        ctx.fillRect(0,0,W,H);
+
+        // Decorative circles
+        ctx.globalAlpha=.12;
+        ctx.fillStyle=style.accent;
+        ctx.beginPath();
+        ctx.arc(1030,90,260,0,Math.PI*2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(30,1160,250,0,Math.PI*2);
+        ctx.fill();
+        ctx.globalAlpha=1;
+
+        // Top brand label
+        ctx.fillStyle=style.accent;
+        roundedRect(ctx,65,55,260,58,18);
+        ctx.fill();
+
+        ctx.fillStyle=style.bg;
+        ctx.font='bold 25px Arial';
+        ctx.fillText('OFFRE SPÉCIALE',85,93);
+
+        // Product title
+        ctx.fillStyle=style.white;
+        ctx.font='bold 58px Arial';
+
+        const title = $('adTitle').value || product.name || 'NOTRE PRODUIT';
+        drawWrappedText(ctx,title.toUpperCase(),65,185,950,68,2);
+
+        // Product image area
+        const imageX=65;
+        const imageY=335;
+        const imageW=950;
+        const imageH=580;
+
+        ctx.fillStyle=style.panel;
+        roundedRect(ctx,imageX,imageY,imageW,imageH,35);
+        ctx.fill();
+
+        let imageSource = null;
+
+        if(selectedPhotoUrl){
+          imageSource=selectedPhotoUrl;
+        }else if(product.image_url){
+          imageSource=product.image_url;
+        }
+
+        if(imageSource){
+          try{
+            const img = await loadImage(imageSource);
+            drawCover(ctx,img,imageX+12,imageY+12,imageW-24,imageH-24);
+          }catch(err){
+            ctx.fillStyle=style.muted;
+            ctx.font='34px Arial';
+            ctx.textAlign='center';
+            ctx.fillText('Image non disponible',W/2,620);
+            ctx.textAlign='left';
+          }
+        }else{
+          ctx.fillStyle=style.muted;
+          ctx.font='34px Arial';
+          ctx.textAlign='center';
+          ctx.fillText('Ajoutez une photo du produit',W/2,620);
+          ctx.textAlign='left';
+        }
+
+        // Promotional badge
+        const badgeText = $('posterBadge').value.trim();
+
+        if(badgeText){
+          ctx.save();
+          ctx.translate(870,390);
+          ctx.rotate(.12);
+          ctx.fillStyle=style.accent;
+          roundedRect(ctx,-135,-38,270,76,15);
+          ctx.fill();
+          ctx.fillStyle=style.bg;
+          ctx.font='bold 30px Arial';
+          ctx.textAlign='center';
+          ctx.fillText(badgeText.toUpperCase().slice(0,18),0,10);
+          ctx.restore();
+        }
+
+        // Description
+        ctx.fillStyle=style.muted;
+        ctx.font='30px Arial';
+
+        const description = $('adCopy').value || product.description || 'Commandez dès maintenant !';
+        drawWrappedText(ctx,description,70,985,930,43,3);
+
+        // Price panel
+        ctx.fillStyle=style.panel;
+        roundedRect(ctx,65,1130,950,145,28);
+        ctx.fill();
+
+        ctx.fillStyle=style.accent;
+        ctx.font='bold 29px Arial';
+        ctx.fillText('PRIX',95,1180);
+
+        ctx.fillStyle=style.white;
+        ctx.font='bold 65px Arial';
+        ctx.fillText(
+          Number(product.price_display).toLocaleString('fr-FR')+' Ar',
+          95,1245
+        );
+
+        // Footer
+        ctx.fillStyle=style.muted;
+        ctx.font='bold 23px Arial';
+        ctx.textAlign='right';
+        ctx.fillText('COMMANDEZ MAINTENANT',1000,1315);
+        ctx.textAlign='left';
+
+        $('campaignStatus').textContent =
+          'Affiche créée avec succès ! Azonao alaina amin’ny Télécharger PNG.';
+
+      }catch(e){
+        $('campaignStatus').textContent=e.message;
+        alert(e.message);
+      }
+    }
+
+    function downloadCreative(){
+      const canvas=$('adCanvas');
+
+      try{
+        const a=document.createElement('a');
+        a.download='publicite-produit-1080x1350.png';
+        a.href=canvas.toDataURL('image/png');
+        a.click();
+      }catch(e){
+        alert('Tsy afaka misintona ilay affiche. Raha URL sary no nampiasaina dia mety misy olana CORS. Andramo sary nalaina avy amin’ny PC.');
+      }
+    }
+
+    async function saveCampaign(){
+      try{
+        const mode=document.querySelector('input[name="targetMode"]:checked').value;
+
+        const groupIds=[
+          ...$('groupPicker').querySelectorAll('input:checked')
+        ].map(x=>Number(x.value));
+
+        const d=await api('/api/campaigns',{
+          method:'POST',
+          body:JSON.stringify({
+            productId:Number($('campaignProduct').value),
+            title:$('adTitle').value,
+            copy_text:$('adCopy').value,
+            hashtags:$('adTags').value,
+            target_mode:mode,
+            groupIds
+          })
+        });
+
+        $('campaignStatus').textContent =
+          'Campagne voatahiry #'+d.id+'. '+d.note;
+
+        loadAll();
+
+      }catch(e){
+        alert(e.message);
+      }
+    }
+
+    function copyAd(id){
+      const c=(window.campaignData||[]).find(x=>x.id===id);
+
+      if(c){
+        navigator.clipboard.writeText(
+          c.title+'\n\n'+c.copy_text+'\n\n'+(c.hashtags||'')
+        ).then(()=>alert('Texte copié.'));
+      }
+    }
+
     async function linkSms(id){
       const code=prompt('Référence exacte de la commande (CMD-...)');
-      if(!code)return;
-      if(!confirm('Avez-vous vérifié le paiement dans le compte officiel MVola/Orange Money/Airtel Money ?'))return;
-      try{await api(`/api/payment-sms/${id}/confirm`,{method:'POST',body:JSON.stringify({orderCode:code})});loadAll()}catch(e){alert(e.message)}
+
+      if(!code) return;
+
+      if(!confirm('Avez-vous vérifié le paiement dans le compte officiel MVola/Orange Money/Airtel Money ?')) return;
+
+      try{
+        await api(`/api/payment-sms/${id}/confirm`,{
+          method:'POST',
+          body:JSON.stringify({orderCode:code})
+        });
+        loadAll();
+      }catch(e){
+        alert(e.message);
+      }
     }
-    async function paid(code){if(!confirm('Efa voamarina ivelan’ity système ity ve fa voaloa ny commande?'))return;try{await api(`/api/orders/${encodeURIComponent(code)}/mark-paid`,{method:'POST',body:'{}'});loadAll()}catch(e){alert(e.message)}}
+
+    async function paid(code){
+      if(!confirm('Efa voamarina ivelan’ity système ity ve fa voaloa ny commande?')) return;
+
+      try{
+        await api(`/api/orders/${encodeURIComponent(code)}/mark-paid`,{
+          method:'POST',
+          body:'{}'
+        });
+        loadAll();
+      }catch(e){
+        alert(e.message);
+      }
+    }
   </script>
-</main></body></html>
+</main>
+</body>
+</html>
