@@ -29,7 +29,7 @@ Fitsipika:
     { role: "user", parts: [{ text: `${system}\n\nHafatra farany: ${message}` }] }
   ];
   const result = await ai.models.generateContent({
-    model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+    model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
     contents
   });
   return result.text || "Azafady, avereno kely ny fanontanianao.";
