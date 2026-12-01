@@ -1,5 +1,4 @@
 const { v2: cloudinary } = require('cloudinary');
-const { GoogleGenAI } = require('@google/genai');
 const sharp = require('sharp');
 const { query } = require('./db');
 
@@ -17,52 +16,62 @@ function uploadBuffer(buffer, folder, resourceType='image') {
   });
 }
 async function readProductImage(url) {
-  if (!url) return null;
+  if (!url) throw new Error('Tsy mbola manana sary ity produit ity. Ampidiro aloha ny sariny.');
   let parsed;
   try { parsed = new URL(url); } catch { throw new Error('URL sary produit tsy mety.'); }
   if (parsed.protocol !== 'https:' || ['localhost','127.0.0.1','::1'].includes(parsed.hostname)) throw new Error('Ny URL sary dia tsy maintsy HTTPS public.');
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error('Tsy afaka naka ny sary produit.');
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error('Tsy afaka naka ny sary voatahiry amin’ity produit ity. Andramo averina ampidirina ny sary.');
   const type = (response.headers.get('content-type') || '').split(';')[0];
   if (!['image/jpeg','image/png','image/webp'].includes(type)) throw new Error('JPEG, PNG na WEBP ihany no azo ampiasaina.');
   const data = Buffer.from(await response.arrayBuffer());
   if (!data.length || data.length > 10 * 1024 * 1024) throw new Error('Ny sary produit dia tsy maintsy latsaky ny 10 MB.');
-  return { data, mimeType: type };
+  return data;
 }
-function xml(s='') { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c])); }
-async function addExactText(background, product) {
-  const title = xml(String(product.name).slice(0, 55));
-  const price = xml(`${Number(product.price_display).toLocaleString('fr-FR')} Ar`);
-  const svg = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg">
-    <defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".58"/><stop offset=".45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".76"/></linearGradient></defs>
-    <rect width="1080" height="1350" fill="url(#shade)"/>
-    <text x="64" y="105" font-family="Arial,sans-serif" font-size="58" font-weight="700" fill="#fff">${title}</text>
-    <rect x="55" y="1110" width="970" height="170" rx="30" fill="#111827" fill-opacity=".88"/>
-    <text x="90" y="1190" font-family="Arial,sans-serif" font-size="28" fill="#fff">VIDINY</text>
-    <text x="90" y="1260" font-family="Arial,sans-serif" font-size="66" font-weight="700" fill="#ffd166">${price}</text>
-    <text x="1010" y="1260" text-anchor="end" font-family="Arial,sans-serif" font-size="27" font-weight="700" fill="#fff">COMMANDEZ</text>
+function xml(s='') {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+}
+async function makeProductPoster(product, sourceImage) {
+  const title = xml(String(product.name || 'Produit').slice(0, 58));
+  const priceValue = Number(product.price_display);
+  const price = xml(`${Number.isFinite(priceValue) ? priceValue.toLocaleString('fr-FR') : '0'} Ar`);
+  const background = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eff6ff"/><stop offset=".55" stop-color="#ffffff"/><stop offset="1" stop-color="#e0e7ff"/></linearGradient>
+      <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#172554"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient>
+      <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="18"/></filter>
+    </defs>
+    <rect width="1080" height="1350" fill="url(#bg)"/>
+    <circle cx="930" cy="210" r="210" fill="#bfdbfe" opacity=".55"/>
+    <circle cx="100" cy="900" r="240" fill="#c7d2fe" opacity=".35"/>
+    <rect x="48" y="48" width="984" height="1254" rx="44" fill="#fff" opacity=".42"/>
+    <text x="80" y="135" font-family="Arial,sans-serif" font-size="27" font-weight="700" letter-spacing="5" fill="#1d4ed8">OFFRE DU MOMENT</text>
+    <text x="80" y="220" font-family="Arial,sans-serif" font-size="54" font-weight="700" fill="#111827">${title}</text>
+    <rect x="80" y="270" width="920" height="760" rx="38" fill="#fff" opacity=".9"/>
+    <ellipse cx="540" cy="1000" rx="330" ry="32" fill="#64748b" opacity=".16" filter="url(#shadow)"/>
+    <rect x="80" y="1080" width="920" height="170" rx="34" fill="url(#bar)"/>
+    <text x="125" y="1140" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#bfdbfe">PRIX</text>
+    <text x="125" y="1215" font-family="Arial,sans-serif" font-size="62" font-weight="700" fill="#fff">${price}</text>
+    <text x="950" y="1210" text-anchor="end" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#fff">COMMANDER</text>
   </svg>`);
-  return sharp(background).resize(1080,1350,{fit:'cover'}).composite([{input:svg}]).png().toBuffer();
+  const productLayer = await sharp(sourceImage)
+    .rotate()
+    .resize(820, 680, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
+    .png()
+    .toBuffer();
+  return sharp(background)
+    .composite([{ input: productLayer, left: 130, top: 310 }])
+    .png()
+    .toBuffer();
 }
 async function generatePoster(product) {
-  if (!process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY tsy voa-configurer.');
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const reference = await readProductImage(product.image_url);
-  const prompt = `Create a premium, visually striking commercial advertising poster BACKGROUND for this exact product: ${product.name}. Product description: ${product.description || 'not supplied'}. The supplied reference image, if present, is the actual product and must remain recognizable and faithful; do not replace it with another product. Vertical portrait 4:5 composition for social media, professional art direction, realistic studio lighting, elegant depth, attractive commercial set, strong visual hierarchy, generous clean space at the top and bottom for typography. Do NOT draw any text, letters, numbers, logos, watermark, price tags or typography. Do not invent product features.`;
-  const parts = [];
-  if (reference) parts.push({ inlineData: { mimeType: reference.mimeType, data: reference.data.toString('base64') } });
-  parts.push({ text: prompt });
-  const response = await ai.models.generateContent({
-    model: process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image',
-    contents: [{ role: 'user', parts }],
-    config: { responseModalities: ['TEXT','IMAGE'], imageConfig: { aspectRatio: '3:4' } }
-  });
-  const candidateParts = response.candidates?.[0]?.content?.parts || [];
-  const imagePart = candidateParts.find(p => p.inlineData?.data);
-  if (!imagePart) throw new Error('Tsy namoaka sary ny Gemini. Hamarino ny quota sy ny GEMINI_IMAGE_MODEL.');
-  const finalPng = await addExactText(Buffer.from(imagePart.inlineData.data,'base64'), product);
+  const sourceImage = await readProductImage(product.image_url);
+  const finalPng = await makeProductPoster(product, sourceImage);
   const uploaded = await uploadBuffer(finalPng, 'messenger-commerce/posters');
-  const saved = await query('INSERT INTO poster_assets (product_id,title,public_id,image_url,created_at,expires_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP,DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 DAY))', [product.id, product.name, uploaded.public_id, uploaded.secure_url]);
+  const saved = await query(
+    'INSERT INTO poster_assets (product_id,title,public_id,image_url,created_at,expires_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP,DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 DAY))',
+    [product.id, product.name, uploaded.public_id, uploaded.secure_url]
+  );
   return { id: saved.insertId, image_url: uploaded.secure_url, expires_at: new Date(Date.now()+30*86400000).toISOString() };
 }
 async function cleanupExpiredPosters() {
