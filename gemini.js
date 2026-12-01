@@ -1,5 +1,30 @@
 const { GoogleGenAI } = require("@google/genai");
 
+const RETRY_DELAYS_MS = [2000, 4000, 8000];
+
+function isTemporaryGeminiError(error) {
+  const status = Number(error?.status || error?.statusCode || error?.code || 0);
+  const message = String(error?.message || error || "").toLowerCase();
+  return [408, 429, 500, 502, 503, 504].includes(status) ||
+    /temporar|unavailable|high demand|rate.?limit|overloaded|internal error|econnreset|etimedout|network/.test(message);
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Retry only temporary API/network failures; never repeat permanent errors.
+async function generateContentWithRetry(ai, request) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ai.models.generateContent(request);
+    } catch (error) {
+      if (!isTemporaryGeminiError(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
+      const delay = RETRY_DELAYS_MS[attempt];
+      console.warn(`Gemini temporary error (attempt ${attempt + 1}/4). Retry in ${delay}ms.`);
+      await sleep(delay);
+    }
+  }
+}
+
 function getClient() {
   if (!process.env.GEMINI_API_KEY) return null;
   return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -28,11 +53,11 @@ Fitsipika:
     ...history.slice(-6).map(h => ({ role: h.role === "assistant" ? "model" : "user", parts: [{ text: h.text }] })),
     { role: "user", parts: [{ text: `${system}\n\nHafatra farany: ${message}` }] }
   ];
-  const result = await ai.models.generateContent({
+  const result = await generateContentWithRetry(ai, {
     model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
     contents
   });
   return result.text || "Azafady, avereno kely ny fanontanianao.";
 }
 
-module.exports = { answerWithGemini };
+module.exports = { answerWithGemini, generateContentWithRetry, isTemporaryGeminiError };
