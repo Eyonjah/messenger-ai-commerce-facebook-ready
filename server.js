@@ -1,13 +1,29 @@
+
 require("dotenv").config();
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
 const { query } = require("./db");
-const { answerWithGemini, generateContentWithRetry, isTemporaryGeminiError } = require("./gemini");
+const {
+  answerWithGemini,
+  generateContentWithRetry,
+  isTemporaryGeminiError
+} = require("./gemini");
 const { sendText } = require("./messenger");
-const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid } = require("./commerce");
+const {
+  listProducts,
+  addToCart,
+  getCart,
+  createPendingOrder,
+  markOrderPaid
+} = require("./commerce");
 const multer = require("multer");
-const { cloudReady, uploadBuffer, generatePoster, cleanupExpiredPosters } = require("./poster");
+const {
+  cloudReady,
+  uploadBuffer,
+  generatePoster,
+  cleanupExpiredPosters
+} = require("./poster");
 
 const imageUpload = multer({
   storage: multer.memoryStorage(),
@@ -174,12 +190,32 @@ async function handleMessage(psid, text) {
       "\n\nRaha hanampy ao anaty panier: ajouter [ID] [isa].";
   }
 
+  // ===================================================
+  // GEMINI AI + AUTOMATIC FALLBACK
+  // ===================================================
+
   const productRows = await listProducts();
 
-  return answerWithGemini({
-    message,
-    products: productRows
-  });
+  try {
+    const reply = await answerWithGemini({
+      message,
+      products: productRows
+    });
+
+    return reply || "Miala tsiny fa tsy nahazo valiny aho. Azafady, avereno indray ny hafatrao.";
+
+  } catch (error) {
+    console.error("[MESSENGER AI] Gemini failed after retries:", {
+      status: error.status || error.code || null,
+      message: error.message
+    });
+
+    if (isTemporaryGeminiError(error)) {
+      return "Miala tsiny indrindra fa be fangatahana ny assistant automatique amin'izao fotoana izao. Azafady, andramo indray afaka kelikely. Raha mila fanampiana avy amin'ny mpitantana ianao dia manorata hoe ADMIN.";
+    }
+
+    return "Miala tsiny fa misy olana ara-teknika ny assistant automatique amin'izao. Azafady, andramo indray afaka kelikely na manorata hoe ADMIN raha mila fanampiana.";
+  }
 }
 
 // =====================================================
@@ -315,7 +351,6 @@ app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
     });
   }
 
-  // Human must verify the transaction in the operator's official app/account first.
   const result = await markOrderPaid(orderCode);
 
   await query(
@@ -745,7 +780,6 @@ app.post("/webhook", async (req, res) => {
     0
   );
 
-  // Diagnostic logs: no token, secret, message text or personal data logged.
   console.log("[META WEBHOOK] POST received:", {
     object: body.object || null,
     entries: entries.length,
@@ -754,7 +788,6 @@ app.post("/webhook", async (req, res) => {
     hasSignature: Boolean(signature)
   });
 
-  // Verify Meta signature before processing the event.
   if (!verifyMetaSignature(req)) {
     console.error("[META WEBHOOK] Signature rejected:", {
       hasAppSecret: Boolean(process.env.META_APP_SECRET),
@@ -767,7 +800,6 @@ app.post("/webhook", async (req, res) => {
 
   console.log("[META WEBHOOK] Signature valid.");
 
-  // Acknowledge Meta quickly.
   res.sendStatus(200);
 
   try {
@@ -1108,7 +1140,6 @@ app.put("/api/products/:id", adminOnly, async (req, res) => {
 });
 
 app.delete("/api/products/:id", adminOnly, async (req, res) => {
-  // Soft delete: preserve foreign-key links, carts, order history and campaign history.
   const exists = await query(
     "SELECT id FROM products WHERE id=?",
     [req.params.id]
@@ -1229,8 +1260,6 @@ if (require.main === module) {
     console.log(`Commerce bot running on http://localhost:${port}`);
   });
 
-  // Best-effort cleanup every 6 hours.
-  // Expired posters are also cleaned on poster API calls.
   cleanupExpiredPosters().catch(e =>
     console.error("Initial poster cleanup:", e.message)
   );
