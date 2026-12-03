@@ -16,7 +16,7 @@
 </head>
 <body><main>
   <h1>Messenger AI Commerce Bot</h1>
-  <p><small>Dashboard tsotra ho an'ny fitantanana produits sy commandes. Ampidiro ny ADMIN_TOKEN.</small></p>
+  <p><small>Dashboard tsotra ho an'ny fitantanana produits sy commandes. Ampidiro ny ADMIN_TOKEN. Contact: <a href="https://wa.me/261344675687" target="_blank" rel="noopener">WhatsApp 034 46 756 87</a>.</small></p>
   <section class="card">
     <label>Admin token <input id="token" type="password" placeholder="ADMIN_TOKEN"></label>
     <button onclick="loadAll()">Midira / Refresh</button> <button onclick="setupMessengerMenu()">Apetraho ny menu Messenger</button>
@@ -78,7 +78,7 @@
   <script>
     const $=id=>document.getElementById(id);
     const headers=()=>({'Content-Type':'application/json','x-admin-token':$('token').value});
-    async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{...headers(),...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur');return d}
+    async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{...headers(),...(opts.headers||{})}});const raw=await r.text();let d;try{d=raw?JSON.parse(raw):{}}catch{throw Error(`Réponse serveur non JSON (HTTP ${r.status}). Vérifiez les logs Render; début réponse: ${raw.slice(0,140)}`)}if(!r.ok)throw Error(d.error||`Erreur HTTP ${r.status}`);return d}
     async function loadAll(){
       try{
         const [p,o,s,g,c,posters,rates,conversations]=await Promise.all([api('/api/products'),api('/api/orders'),api('/api/payment-sms'),api('/api/groups'),api('/api/campaigns'),api('/api/posters'),api('/api/delivery-rates'),api('/api/conversations')]);
