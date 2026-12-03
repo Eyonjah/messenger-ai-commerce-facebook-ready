@@ -376,7 +376,12 @@ app.post("/webhook", async (req, res) => {
       for (const event of (entry.messaging || [])) {
         const psid = event.sender && event.sender.id;
         if (!psid || (event.message && event.message.is_echo) || (!event.message && !event.postback)) continue;
-        await handleMessengerEvent(psid, event);
+        try {
+          await handleMessengerEvent(psid, event);
+        } catch (eventError) {
+          const payload = event.postback?.payload || event.message?.quick_reply?.payload || '';
+          console.error('[WEBHOOK EVENT ERROR]', { payload: String(payload).slice(0, 120), error: eventError.message, stack: eventError.stack });
+        }
       }
     }
   } catch (e) { console.error("Webhook processing error:", e); }
