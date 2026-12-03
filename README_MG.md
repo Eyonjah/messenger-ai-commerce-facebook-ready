@@ -119,16 +119,22 @@ Ao amin'ny dashboard, ampidiro ny faritra sy ny frais livraison (Ar). Ireo tarif
 - Raha tsy misy activité admin mandritra ny 15 minitra dia miverina ho azy amin'ny bot ny resaka, na dia mbola mandefa hafatra aza ny client.
 - Afaka averin'ny admin amin'ny bot amin'ny bokotra koa ny conversation.
 
-## H. Fitsapana tsy maintsy atao
+## H. Fitsapana amin'ny Messenger (quantity sy confirmation)
 
-1. Produit legacy tsy misy variante: tokony hividy amin'ny stock tsotra.
-2. T-shirt misy Noir/M stock 5 sy Blanc/L stock 2: tokony hiseho ireo safidy ireo ihany.
-3. Rehefa lany stock ny combinaison iray dia tsy tokony hiseho intsony.
-4. Ampidiro imbetsaka ao anaty panier: tsy tokony hihoatra ny stock ny quantité mitambatra.
-5. Mamoròna commande: tokony ho voatahiry ao amin'ny order item ny couleur/taille/pointure.
-6. Alohan'ny admin confirmation: tsy mihena ny stock. Rehefa voamarina ho paid: mihena ny stock an'ilay variante marina ihany.
-7. Andramo ny Persistent Menu sy ny postback rehetra ao amin'ny Messenger.
-8. Andramo handefa hafatra admin, ary hamarino fa miverina ny timer.
+1. Sokafy ny Facebook Page amin'ny kaonty afaka miresaka amin'ny Page, dia tsindrio **Get Started** na **Catalogue**.
+2. Misafidiana produit iray. Raha misy variantes dia fidio ny couleur/taille/pointure aseho. Safidy tena misy stock ihany no hiseho.
+3. Rehefa tonga amin'ny quantité dia tokony hiseho ny bokotra **+ 1**, **− 1** (raha azo ampiasaina), **Hamarino**, ary **Hanafoana**. Tsy ampidirina ao anaty panier ny entana raha tsy tsindriana ny **Hamarino**.
+4. Tsindrio **+ 1** imbetsaka: miakatra tsikelikely ny quantité, fa tsy mihoatra ny stock mbola azo ampiana. Tsindrio **− 1** raha te hampihena.
+5. Raha stock 1 sisa no misy, tokony hiseho ny quantité 1 sy ny bokotra **Hamarino** / **Hanafoana**. Tsy tokony hangataka isa mihoatra ny 1 izy.
+6. Raha manoratra isa amin'ny clavier ny client (oh: `2`), havaozina araka io isa io ny safidy raha mbola ao anatin'ny stock azo ampiana.
+7. Tsindrio **Hamarino**: vao amin'izay ampidirina ao anaty panier ilay produit/variante sy quantité. Tokony hiseho ny bokotra **Hijery panier**, **Hanohy hividy**, ary **Commander**.
+8. Tsindrio **Hanafoana**: tsy tokony hampiditra entana ao anaty panier; miverina amin'ny Catalogue/Panier/Menu.
+9. Andramo indray ilay variante efa ao anaty panier. Tokony ho kajiana ny stock efa voatahiry ao anaty panier, ka ny ambiny ihany no azo ampiana.
+10. Produit legacy tsy misy variante: tokony hiasa amin'ny `products.stock` tsotra ihany.
+11. Mamoròna commande: tokony ho voatahiry ao amin'ny order item ny couleur/taille/pointure. Alohan'ny admin confirmation dia tsy mihena ny stock; rehefa voamarina ho paid dia mihena ny stock an'ilay variante marina ihany.
+12. Andramo ny Persistent Menu sy ny postback rehetra, ary ny handover admin.
+
+**Raha tsy miseho ny bokotra ao amin'ny Messenger:** jereo ao amin'ny Render Logs raha misy `Meta send failed`; jereo koa fa `messages` sy `messaging_postbacks` no subscribed ao amin'ny Meta Webhooks, ary ilay Page Access Token no an'ny Page ampiasaina. Ny quick replies dia miseho eo ambanin'ny hafatra farany nalefan'ny bot; rehefa mandefa hafatra vaovao ny client dia mety ho levona ireo chips taloha, ka tokony handefa safidy vaovao ny bot rehefa mamaly.
 
 ## I. Fiarovana sy fetra
 - Tsy tafiditra ao amin'ny ZIP ny `.env`, API keys, tokens, database password na `node_modules`.
