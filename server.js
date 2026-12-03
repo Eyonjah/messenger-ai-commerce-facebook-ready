@@ -45,7 +45,7 @@ async function handleMessage(psid, text) {
     await setConversation(psid, { handover: false });
     return "Niverina mandray anao ny assistant automatique. Inona no tadiavinao?";
   }
-  if (convo.handover) return "Efa voaray ny hafatrao. Mbola eo am-pelatanan'ny mpitantana ny resaka; hamaly anao izy.";
+  if (convo.handover) return null; // Human admin owns this conversation; keep the bot silent.
   if (/\b(olona|admin|responsable|tomponandraikitra|human)\b/.test(lower)) {
     await setConversation(psid, { handover: true });
     return "Eny ary, ampitako amin'ny mpitantana ny resakao. Hiato aloha ny valin'ny bot. Manorata hoe BOT raha te hiverina amin'ny automatique.";
@@ -390,8 +390,53 @@ app.post("/api/products/:id/image", adminOnly, imageUpload.single("image"), asyn
     if (!products.length) return res.status(404).json({ error: "Produit tsy hita." });
     const uploaded = await uploadBuffer(req.file.buffer, "messenger-commerce/products");
     await query("UPDATE products SET image_url=? WHERE id=?", [uploaded.secure_url, req.params.id]);
+    const firstPhoto = await query("SELECT id FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 1", [req.params.id]);
+    if (firstPhoto.length) await query("UPDATE product_photos SET image_url=?,public_id=?,sort_order=1 WHERE id=?", [uploaded.secure_url, uploaded.public_id, firstPhoto[0].id]);
+    else await query("INSERT INTO product_photos (product_id,image_url,public_id,sort_order) VALUES (?,?,?,1)", [req.params.id, uploaded.secure_url, uploaded.public_id]);
     res.json({ ok: true, image_url: uploaded.secure_url });
   } catch (e) { console.error("Product image upload:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny upload sary." }); }
+});
+
+// Real product gallery: keep at most three original product photos per product.
+app.get("/api/products/:id/photos", adminOnly, async (req, res) => {
+  try { res.json(await query("SELECT id,image_url,sort_order FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 3", [req.params.id])); }
+  catch (e) { res.status(500).json({ error: e.message || "Tsy afaka naka ny sarin'ny produit." }); }
+});
+app.post("/api/products/:id/photos", adminOnly, imageUpload.array("images", 3), async (req, res) => {
+  try {
+    const product = await query("SELECT id,image_url FROM products WHERE id=?", [req.params.id]);
+    if (!product.length) return res.status(404).json({ error: "Produit tsy hita." });
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: "Misafidiana sary 1 hatramin'ny 3." });
+    const current = await query("SELECT id FROM product_photos WHERE product_id=?", [req.params.id]);
+    if (current.length + files.length > 3) return res.status(400).json({ error: `Sary 3 farafahabetsany. Efa misy ${current.length}; fafao aloha izay tsy ilaina.` });
+    if (!cloudReady()) return res.status(503).json({ error: "CLOUDINARY_URL tsy voapetraka ao Render." });
+    const saved = [];
+    for (const file of files) {
+      const uploaded = await uploadBuffer(file.buffer, "messenger-commerce/products/gallery");
+      const order = current.length + saved.length + 1;
+      const result = await query("INSERT INTO product_photos (product_id,image_url,public_id,sort_order) VALUES (?,?,?,?)", [req.params.id, uploaded.secure_url, uploaded.public_id, order]);
+      saved.push({ id: result.insertId, image_url: uploaded.secure_url, sort_order: order });
+    }
+    // Keep legacy single-photo field populated for poster and integrations.
+    if (!product[0].image_url && saved[0]) await query("UPDATE products SET image_url=? WHERE id=?", [saved[0].image_url, req.params.id]);
+    res.json({ ok: true, photos: saved });
+  } catch (e) { console.error("Product gallery upload:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny upload galerie." }); }
+});
+app.delete("/api/products/:id/photos/:photoId", adminOnly, async (req, res) => {
+  try {
+    const rows = await query("SELECT id,public_id FROM product_photos WHERE id=? AND product_id=?", [req.params.photoId, req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: "Sary tsy hita." });
+    if (rows[0].public_id && cloudReady()) {
+      try { const { v2: cloudinary } = require("cloudinary"); cloudinary.config({ secure: true }); await cloudinary.uploader.destroy(rows[0].public_id, { resource_type: "image", invalidate: true }); }
+      catch (e) { console.warn("Cloudinary photo cleanup:", e.message); }
+    }
+    await query("DELETE FROM product_photos WHERE id=?", [req.params.photoId]);
+    const remaining = await query("SELECT image_url FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 1", [req.params.id]);
+    if (remaining.length) await query("UPDATE products SET image_url=? WHERE id=?", [remaining[0].image_url, req.params.id]);
+    else await query("UPDATE products SET image_url=NULL WHERE id=?", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message || "Tsy nahomby ny famafana sary." }); }
 });
 
 app.post("/api/posters/generate", adminOnly, async (req, res) => {
@@ -402,7 +447,7 @@ app.post("/api/posters/generate", adminOnly, async (req, res) => {
     await cleanupExpiredPosters();
     if (!products[0].image_url) return res.status(400).json({ error: "Tsy mbola manana sary ity produit ity. Ampidiro aloha ny sariny." });
     const poster = await generatePoster(products[0]);
-    res.json({ ok: true, poster, note: "Affiche noforonina avy amin’ny sarin’ity produit ity. Ny affiche voatahiry dia ho voafafa rehefa afaka 30 andro; ny sary produit kosa mitoetra." });
+    res.json({ ok: true, poster, note: poster.generation_mode === "gemini-image" ? "Affiche novokarin’ny Gemini Image. Voafafa ho azy rehefa afaka 30 andro; ny sary produit kosa mitoetra." : "Tsy nisy quota image IA, ka natao affiche automatique avy amin’ny sary tena izy sy ny design an’ny boutique. Voafafa rehefa afaka 30 andro; ny sary produit kosa mitoetra." });
   } catch (e) { console.error("Product poster creation:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny famoronana affiche." }); }
 });
 app.get("/api/posters", adminOnly, async (req, res) => {
@@ -431,6 +476,7 @@ app.post("/api/products", adminOnly, async (req, res) => {
     "INSERT INTO products (name,description,image_url,product_url,facebook_post_id,price_display,price_minimum,stock) VALUES (?,?,?,?,?,?,?,?)",
     [name,description,image_url,product_url,facebook_post_id,price_display,price_minimum,stock]
   );
+  if (image_url && /^https:\/\//i.test(image_url)) await query("INSERT INTO product_photos (product_id,image_url,sort_order) VALUES (?,?,1)", [result.insertId, image_url]);
   res.json({ ok: true, id: result.insertId });
 });
 app.put("/api/products/:id", adminOnly, async (req, res) => {
@@ -644,6 +690,20 @@ async function ensureDatabaseCompatibility() {
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_import_post (facebook_post_id)
   )`);
+  await query(`CREATE TABLE IF NOT EXISTS product_photos (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    product_id BIGINT UNSIGNED NOT NULL,
+    image_url TEXT NOT NULL,
+    public_id VARCHAR(255) NULL,
+    sort_order TINYINT UNSIGNED NOT NULL DEFAULT 1,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_product_photos (product_id,sort_order),
+    CONSTRAINT fk_product_photos_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  )`);
+  await query(`INSERT INTO product_photos (product_id,image_url,sort_order)
+    SELECT p.id,p.image_url,1 FROM products p
+    WHERE p.image_url IS NOT NULL AND p.image_url<>''
+      AND NOT EXISTS (SELECT 1 FROM product_photos ph WHERE ph.product_id=p.id)`);
   console.log("[DB MIGRATION] Compatibility checks complete.");
 }
 
