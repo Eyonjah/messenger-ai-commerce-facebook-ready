@@ -456,7 +456,12 @@ async function handleText(psid, text) {
     return showQuantityControls(psid, context, Number(context.quantity || 1));
   }
   if (/^(menu|salama|bonjour|hi|hello)$/i.test(message)) return mainMenu(psid);
-  if (/^(panier|cart)$/i.test(message)) return showCart(psid);
+  // Messenger may deliver a tapped quick-reply label as plain text on some clients.
+  // Handle checkout labels explicitly so the customer is never sent to the general AI path.
+  if (/^(commander|commande|checkout|passer commande)$/i.test(message)) return startCheckout(psid);
+  if (/^(livraison|delivery)$/i.test(message)) return showDeliveryFees(psid, true);
+  if (/^(retrait|pickup|retrait \/ pickup)$/i.test(message)) return handlePayload(psid, 'PICKUP');
+  if (/^(panier|cart|voir panier|hijery panier)$/i.test(message)) return showCart(psid);
   if (/^(catalogue|produit|produits)$/i.test(message)) return showProducts(psid);
   if (/admin|humain|responsable/i.test(message)) return handlePayload(psid, 'HUMAN_HANDOVER');
   // Exact product link or product-name search.
