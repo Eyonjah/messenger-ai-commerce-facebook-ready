@@ -130,3 +130,15 @@ CREATE TABLE IF NOT EXISTS ad_campaign_groups (
   CONSTRAINT fk_acg_campaign FOREIGN KEY (campaign_id) REFERENCES ad_campaigns(id) ON DELETE CASCADE,
   CONSTRAINT fk_acg_group FOREIGN KEY (group_id) REFERENCES facebook_groups(id) ON DELETE CASCADE
 );
+
+
+CREATE TABLE IF NOT EXISTS product_photos (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  image_url TEXT NOT NULL,
+  public_id VARCHAR(255) NULL,
+  sort_order TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_product_photos (product_id,sort_order),
+  CONSTRAINT fk_product_photos_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
