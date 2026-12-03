@@ -60,15 +60,54 @@ async function showProducts(psid, search = '') {
   await sendGenericTemplate(psid, elements);
   await sendQuickReplies(psid, 'Afaka misafidy produit ianao na miverina amin’ny menu.', [{ title: 'Menu', payload: 'MAIN_MENU' }, { title: 'Panier', payload: 'CART' }]);
 }
+async function showQuantityControls(psid, context, requestedQuantity = 1, intro = '') {
+  const productId = Number(context.productId);
+  const variantId = Number(context.variantId || 0);
+  const rows = variantId
+    ? await query('SELECT stock,attributes_json FROM product_variants WHERE id=? AND product_id=? AND is_active=1', [variantId, productId])
+    : await query('SELECT stock,NULL AS attributes_json FROM products WHERE id=? AND is_active=1', [productId]);
+  if (!rows.length) {
+    await saveConversation(psid, { state: 'chat', context: {} });
+    return sendButtonTemplate(psid, 'Tsy hita intsony ity produit na variante ity.', [
+      { title: 'Catalogue', payload: 'CATALOGUE' }, { title: 'Panier', payload: 'CART' }
+    ]);
+  }
+  const stock = Math.max(0, Number(rows[0].stock || 0));
+  const cartRows = await query('SELECT COALESCE(SUM(quantity),0) AS quantity FROM carts WHERE psid=? AND product_id=? AND variant_id=?', [psid, productId, variantId]);
+  const alreadyInCart = Number(cartRows[0]?.quantity || 0);
+  const remaining = Math.max(0, stock - alreadyInCart);
+  if (remaining < 1) {
+    await saveConversation(psid, { state: 'chat', context: {} });
+    return sendButtonTemplate(psid, `Stock: ${stock}. Efa ao anaty panier-nao avokoa ny stock mbola azo vidiana (${alreadyInCart}).`, [
+      { title: 'Hijery panier', payload: 'CART' }, { title: 'Catalogue', payload: 'CATALOGUE' }
+    ]);
+  }
+  const quantity = Math.max(1, Math.min(Number(requestedQuantity) || 1, remaining, 99));
+  const attributes = rows[0].attributes_json
+    ? (typeof rows[0].attributes_json === 'string' ? JSON.parse(rows[0].attributes_json) : rows[0].attributes_json)
+    : (context.attributes || {});
+  const nextContext = { productId, variantId, attributes, quantity, maxQuantity: remaining, alreadyInCart };
+  await saveConversation(psid, { state: 'select_quantity', context: nextContext });
+  const productRows = await query('SELECT name,price_display FROM products WHERE id=?', [productId]);
+  const name = productRows[0]?.name || 'Produit';
+  const detail = Object.entries(attributes).map(([k, v]) => `${k}: ${v}`).join(' • ');
+  const controls = [];
+  if (quantity > 1) controls.push({ title: '− 1', payload: 'QTY_DEC' });
+  if (quantity < remaining) controls.push({ title: '+ 1', payload: 'QTY_INC' });
+  controls.push({ title: 'Hamarino', payload: 'QTY_CONFIRM' });
+  controls.push({ title: 'Hanafoana', payload: 'QTY_CANCEL' });
+  const prefix = intro ? `${intro}\n` : '';
+  const price = Number(productRows[0]?.price_display || 0);
+  const text = `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo ampiana: ${remaining}\n\nIsan'ny fidinao: ${quantity}\nTotal: ${(price * quantity).toLocaleString('fr-FR')} Ar\nAmpiasao − / + hanovana isa, avy eo tsindrio Hamarino.`;
+  return sendQuickReplies(psid, text, controls);
+}
 async function askVariant(psid, productId, chosen = {}) {
   const selection = await getVariantSelection(productId, chosen);
   if (selection.soldOut) return sendText(psid, 'Lany stock avokoa ny variantes amin’ity produit ity amin’izao.');
   if (!selection.hasVariants) {
     const products = await query('SELECT id,name,stock FROM products WHERE id=? AND is_active=1', [productId]);
     if (!products.length || Number(products[0].stock) < 1) return sendText(psid, 'Tsy misy stock intsony ity produit ity.');
-    await saveConversation(psid, { state: 'select_quantity', context: { productId, variantId: 0, attributes: {} } });
-    const max = Math.min(5, Number(products[0].stock));
-    return sendQuickReplies(psid, `${products[0].name}\nFiry no tianao?`, Array.from({ length: max }, (_, i) => ({ title: String(i + 1), payload: `QTY|${productId}|0|${i + 1}` })));
+    return showQuantityControls(psid, { productId, variantId: 0, attributes: {} }, 1);
   }
   if (!selection.complete) {
     await saveConversation(psid, { state: 'select_variant', context: { productId, chosen } });
@@ -77,11 +116,7 @@ async function askVariant(psid, productId, chosen = {}) {
     return sendQuickReplies(psid, `Safidio ny ${selection.nextKey} (ireo mbola misy stock ihany):`, replies);
   }
   if (!selection.variant) return sendText(psid, 'Tsy misy stock amin’io combinaison io. Andramo safidy hafa.');
-  await saveConversation(psid, { state: 'select_quantity', context: { productId, variantId: selection.variant.id, attributes: selection.variant.attributes } });
-  const max = Math.min(5, Number(selection.variant.stock));
-  const detail = Object.entries(selection.variant.attributes).map(([k, v]) => `${k}: ${v}`).join(' • ');
-  const productRows = await query('SELECT name FROM products WHERE id=?', [productId]);
-  await sendQuickReplies(psid, `${productRows[0]?.name || 'Produit'}\n${detail}\nStock: ${selection.variant.stock}\nFiry no tianao?`, Array.from({ length: max }, (_, i) => ({ title: String(i + 1), payload: `QTY|${productId}|${selection.variant.id}|${i + 1}` })));
+  return showQuantityControls(psid, { productId, variantId: selection.variant.id, attributes: selection.variant.attributes }, 1);
 }
 async function showCart(psid) {
   const items = await getCart(psid);
@@ -138,15 +173,36 @@ async function handlePayload(psid, payload, text = '') {
     return askVariant(psid, Number(productId), chosen);
   }
   if (payload.startsWith('QTY|')) {
+    // Compatibilité avec les anciens quick replies de quantité.
     const [, productId, variantId, quantity] = payload.split('|');
+    return showQuantityControls(psid, { productId: Number(productId), variantId: Number(variantId), attributes: {} }, Number(quantity));
+  }
+  if (payload === 'QTY_INC' || payload === 'QTY_DEC') {
+    const context = parseContext(convo);
+    if (convo.state !== 'select_quantity' || !context.productId) return mainMenu(psid, 'Tapitra ilay safidy teo. Safidio indray ny produit azafady.');
+    const next = Number(context.quantity || 1) + (payload === 'QTY_INC' ? 1 : -1);
+    return showQuantityControls(psid, context, next);
+  }
+  if (payload === 'QTY_CANCEL') {
+    await saveConversation(psid, { state: 'chat', context: {} });
+    return sendButtonTemplate(psid, 'Nofoanana ny fisafidianana quantité. Tsy mbola nampidirina tao anaty panier ilay produit.', [
+      { title: 'Catalogue', payload: 'CATALOGUE' }, { title: 'Hijery panier', payload: 'CART' }, { title: 'Menu', payload: 'MAIN_MENU' }
+    ]);
+  }
+  if (payload === 'QTY_CONFIRM') {
+    const context = parseContext(convo);
+    if (convo.state !== 'select_quantity' || !context.productId) return mainMenu(psid, 'Tsy misy quantité miandry fanamafisana. Safidio indray ny produit.');
+    const quantity = Number(context.quantity || 1);
     try {
-      const added = await addToCart(psid, Number(productId), Number(quantity), Number(variantId));
-      const attrs = Object.entries(added.attributes || {}).map(([k, v]) => `${k}: ${v}`).join(' • ');
-      await sendButtonTemplate(psid, `${added.name}${attrs ? ` (${attrs})` : ''} ×${quantity} nampidirina tao anaty panier.`, [
+      const added = await addToCart(psid, Number(context.productId), quantity, Number(context.variantId || 0));
+      const attrs = Object.entries(added.attributes || context.attributes || {}).map(([k, v]) => `${k}: ${v}`).join(' • ');
+      await saveConversation(psid, { state: 'chat', context: {} });
+      return sendButtonTemplate(psid, `${added.name}${attrs ? ` (${attrs})` : ''} ×${quantity} nampidirina tao anaty panier. Isan'ny ao anaty panier amin'ity variante ity: ${added.quantity}.`, [
         { title: 'Hijery panier', payload: 'CART' }, { title: 'Hanohy hividy', payload: 'CATALOGUE' }, { title: 'Commander', payload: 'CHECKOUT' }
       ]);
-      return saveConversation(psid, { state: 'chat', context: {} });
-    } catch (e) { return sendText(psid, e.message); }
+    } catch (e) {
+      return showQuantityControls(psid, context, quantity, `Tsy afaka nampiditra azy: ${e.message}. Havaozina araka ny stock ankehitriny ny safidy.`);
+    }
   }
   if (payload.startsWith('AREA|')) {
     const [, rawId, checkoutFlag] = payload.split('|');
@@ -199,17 +255,20 @@ async function handleText(psid, text) {
     }
   }
   if (convo.state === 'select_quantity' && context.productId) {
-    const rows = context.variantId ? await query('SELECT stock,attributes_json FROM product_variants WHERE id=? AND product_id=? AND is_active=1', [context.variantId, context.productId]) : await query('SELECT stock,NULL AS attributes_json FROM products WHERE id=? AND is_active=1', [context.productId]);
-    if (rows.length) {
-      const stock = Number(rows[0].stock);
-      const max = Math.min(5, stock);
-      if (max < 1) return sendText(psid, 'Tsy misy stock intsony amin’io variante io.');
-      const attrs = rows[0].attributes_json ? (typeof rows[0].attributes_json === 'string' ? JSON.parse(rows[0].attributes_json) : rows[0].attributes_json) : {};
-      const detail = Object.entries(attrs).map(([k,v]) => `${k}: ${v}`).join(', ');
-      try { await sendText(psid, await answerWithGemini({ message: `Ampio ny client hisafidy quantité. Produit ${context.productId}; variante ${detail || 'standard'}; stock ambony indrindra ${stock}. Hazavao fa afaka misafidy isa amin'ny bokotra izy. Hafatra: ${message}`, products: [] })); }
-      catch { await sendText(psid, `Stock disponible: ${stock}. Safidio ny quantité amin'ny bokotra.`); }
-      return sendQuickReplies(psid, 'Firy no tianao?', Array.from({ length: max }, (_, i) => ({ title: String(i + 1), payload: `QTY|${context.productId}|${context.variantId || 0}|${i + 1}` })));
+    if (/^\d+$/.test(message)) {
+      const requested = Number(message);
+      return showQuantityControls(psid, context, requested, requested >= 1 ? '' : 'Ampidiro isa manomboka amin’ny 1.');
     }
+    try {
+      const help = await answerWithGemini({
+        message: `Manampia client izay eo amin'ny fisafidianana quantité. Lazao fa stock sisa azo ampiana dia ${context.maxQuantity || 'voamarina amin’ny fotoana ankehitriny'}; efa ao anaty panier ${context.alreadyInCart || 0}. Afaka mampiasa bokotra − / + sy Hamarino na Hanafoana izy. Aza milaza stock hafa. Hafatra: ${message}`,
+        products: []
+      });
+      await sendText(psid, help);
+    } catch {
+      await sendText(psid, 'Afaka manoratra isa ianao na mampiasa ny bokotra − / +. Rehefa vonona dia tsindrio Hamarino.');
+    }
+    return showQuantityControls(psid, context, Number(context.quantity || 1));
   }
   if (/^(menu|salama|bonjour|hi|hello)$/i.test(message)) return mainMenu(psid);
   if (/^(panier|cart)$/i.test(message)) return showCart(psid);
