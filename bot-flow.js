@@ -79,7 +79,11 @@ async function mainMenu(psid, text = '') {
 async function getProductPhotos(productId) {
   try {
     const rows = await query('SELECT id,image_url FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 3', [productId]);
-    return rows.map(r => r.image_url).filter(url => /^https:\/\//i.test(url));
+    const urls = rows.map(r => r.image_url).filter(url => /^https:\/\//i.test(url));
+    const productRows = await query('SELECT image_url FROM products WHERE id=?', [productId]);
+    const main = productRows[0]?.image_url;
+    if (main && /^https:\/\//i.test(main) && !urls.includes(main) && urls.length < 3) urls.unshift(main);
+    return [...new Set(urls)].slice(0, 3);
   } catch (e) {
     if (e.code !== 'ER_NO_SUCH_TABLE' && e.code !== '42S02') throw e;
     return [];
@@ -92,10 +96,14 @@ async function showProductPhotos(psid, productId, productName) {
     if (rows[0]?.image_url && /^https:\/\//i.test(rows[0].image_url)) photos.push(rows[0].image_url);
   }
   if (photos.length) {
-    await sendText(psid, `Sarin'ny ${productName}:`);
-    for (const url of photos.slice(0, 3)) {
-      await sendImage(psid, url);
-    }
+    await sendText(psid, `Sarin'ny ${productName} — ${photos.length} photo(s):`);
+    await sendGenericTemplate(psid, photos.slice(0, 3).map((url, index) => ({
+      title: `${productName} • Photo ${index + 1}/${Math.min(photos.length, 3)}`,
+      image_url: url,
+      buttons: [{ title: 'Acheter / Hifidy', payload: `PRODUCT|${productId}` }]
+    })));
+  } else {
+    await sendText(psid, 'Mbola tsy misy sary voatahiry ho an’ity produit ity.');
   }
   return photos.length;
 }
@@ -146,14 +154,15 @@ async function showQuantityControls(psid, context, requestedQuantity = 1, intro 
   const attributes = rows[0].attributes_json
     ? (typeof rows[0].attributes_json === 'string' ? JSON.parse(rows[0].attributes_json) : rows[0].attributes_json)
     : (context.attributes || {});
-  const nextContext = { productId, variantId, attributes, quantity, maxQuantity: remaining, alreadyInCart };
+  const nextContext = { ...context, productId, variantId, attributes, quantity, maxQuantity: remaining, alreadyInCart };
+  const unitPrice = Number(context.unitPrice || 0) || null;
   await saveConversation(psid, { state: 'select_quantity', context: nextContext });
   const productRows = await query('SELECT name,price_display FROM products WHERE id=?', [productId]);
   const name = productRows[0]?.name || 'Produit';
   const detail = Object.entries(attributes).map(([k, v]) => `${k}: ${v}`).join(' • ');
-  const price = Number(productRows[0]?.price_display || 0);
+  const price = unitPrice || Number(productRows[0]?.price_display || 0);
   const prefix = intro ? `${intro}\n` : '';
-  return sendText(psid, `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo vidiana: ${remaining}\n\nSoraty eto ny isan'ny entana tianao (1 hatramin'ny ${remaining}).\nVidiny isanisany: ${price.toLocaleString('fr-FR')} Ar.`);
+  return sendText(psid, `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo vidiana: ${remaining}\n\nSoraty eto ny isan'ny entana tianao (1 hatramin'ny ${remaining}).\nVidiny isanisany: ${price.toLocaleString('fr-FR')} Ar${unitPrice && unitPrice < Number(productRows[0]?.price_display || 0) ? ' (prix négocié)' : ''}.`);
 }
 async function confirmTypedQuantity(psid, context, requestedQuantity) {
   const quantity = Math.max(1, Math.min(Number(requestedQuantity) || 1, Number(context.maxQuantity || 1), 99));
@@ -161,15 +170,22 @@ async function confirmTypedQuantity(psid, context, requestedQuantity) {
   const name = productRows[0]?.name || 'Produit';
   const attrs = Object.entries(context.attributes || {}).map(([k,v]) => `${k}: ${v}`).join(' • ');
   const nextContext = { ...context, quantity };
+  const unitPrice = Number(context.unitPrice || 0) || Number(productRows[0]?.price_display || 0);
   await saveConversation(psid, { state: 'confirm_quantity', context: nextContext });
   const warning = Number(requestedQuantity) > Number(context.maxQuantity || 1) ? `Stock sisa ${context.maxQuantity}; ahena ho ${quantity} ny quantité.\n` : '';
-  return sendButtonTemplate(psid, `${warning}Hamarino ny safidinao:\n${name}${attrs ? ` (${attrs})` : ''}\nQuantité: ${quantity}\nTotal: ${(Number(productRows[0]?.price_display || 0) * quantity).toLocaleString('fr-FR')} Ar\n\nAmpidirina ao anaty panier ve?`, [
+  return sendButtonTemplate(psid, `${warning}Hamarino ny safidinao:\n${name}${attrs ? ` (${attrs})` : ''}\nQuantité: ${quantity}\nTotal: ${(unitPrice * quantity).toLocaleString('fr-FR')} Ar\n\nAmpidirina ao anaty panier ve?`, [
     { title: 'Ajouter au panier', payload: 'QTY_CONFIRM' },
     { title: 'Hanova quantité', payload: 'QTY_CHANGE' },
     { title: 'Annuler', payload: 'QTY_CANCEL' }
   ]);
 }
 async function askVariant(psid, productId, chosen = {}, photosSent = false) {
+  const current = await getConversation(psid);
+  const oldContext = parseContext(current);
+  const productPriceRows = await query('SELECT price_display FROM products WHERE id=? AND is_active=1', [productId]);
+  const carry = oldContext.productId === productId && ['select_variant','select_quantity'].includes(current.state)
+    ? oldContext
+    : { unitPrice: Number(productPriceRows[0]?.price_display || 0), negotiationRound: 0 };
   if (!photosSent) {
     const names = await query('SELECT name FROM products WHERE id=? AND is_active=1', [productId]);
     if (names.length) await showProductPhotos(psid, productId, names[0].name);
@@ -180,25 +196,26 @@ async function askVariant(psid, productId, chosen = {}, photosSent = false) {
   if (!selection.hasVariants) {
     const products = await query('SELECT id,name,stock FROM products WHERE id=? AND is_active=1', [productId]);
     if (!products.length || Number(products[0].stock) < 1) return sendText(psid, 'Tsy misy stock intsony ity produit ity.');
-    return showQuantityControls(psid, { productId, variantId: 0, attributes: {} }, 1);
+    return showQuantityControls(psid, { ...carry, productId, variantId: 0, attributes: {} }, 1);
   }
   if (!selection.complete) {
-    await saveConversation(psid, { state: 'select_variant', context: { productId, chosen } });
+    await saveConversation(psid, { state: 'select_variant', context: { ...carry, productId, chosen } });
     const replies = selection.options.slice(0, 13).map(value => ({ title: value, payload: `VAR|${productId}|${encodeURIComponent(selection.nextKey)}|${encodeURIComponent(value)}` }));
     if (!replies.length) return sendText(psid, 'Tsy misy safidy manana stock amin’izao.');
     return sendQuickReplies(psid, `Safidio ny ${selection.nextKey} (ireo mbola misy stock ihany):`, replies);
   }
   if (!selection.variant) return sendText(psid, 'Tsy misy stock amin’io combinaison io. Andramo safidy hafa.');
-  return showQuantityControls(psid, { productId, variantId: selection.variant.id, attributes: selection.variant.attributes }, 1);
+  return showQuantityControls(psid, { ...carry, productId, variantId: selection.variant.id, attributes: selection.variant.attributes }, 1);
 }
 async function showCart(psid) {
   const items = await getCart(psid);
   if (!items.length) { await sendText(psid, 'Mbola foana ny panier-nao.'); return mainMenu(psid); }
   const lines = items.map(i => {
+    const unitPrice = Number(i.unit_price || i.price_display);
     const attrs = Object.entries(i.attributes || {}).map(([k, v]) => `${k}: ${v}`).join(', ');
-    return `• ${i.name}${attrs ? ` (${attrs})` : ''} ×${i.quantity} — ${(Number(i.price_display) * i.quantity).toLocaleString('fr-FR')} Ar`;
+    return `• ${i.name}${attrs ? ` (${attrs})` : ''} ×${i.quantity} — ${(unitPrice * i.quantity).toLocaleString('fr-FR')} Ar`;
   });
-  const total = items.reduce((sum, i) => sum + Number(i.price_display) * i.quantity, 0);
+  const total = items.reduce((sum, i) => sum + Number(i.unit_price || i.price_display) * i.quantity, 0);
   await sendButtonTemplate(psid, `Panier-nao:\n${lines.join('\n')}\n\nSous-total: ${total.toLocaleString('fr-FR')} Ar`, [
     { title: 'Commander', payload: 'CHECKOUT' }, { title: 'Foana panier', payload: 'CLEAR_CART' }, { title: 'Catalogue', payload: 'CATALOGUE' }
   ]);
@@ -293,7 +310,7 @@ async function handlePayload(psid, payload, text = '') {
     if (convo.state !== 'confirm_quantity' || !context.productId) return mainMenu(psid, 'Tsy misy quantité miandry fanamafisana. Safidio indray ny produit.');
     const quantity = Number(context.quantity || 1);
     try {
-      const added = await addToCart(psid, Number(context.productId), quantity, Number(context.variantId || 0));
+      const added = await addToCart(psid, Number(context.productId), quantity, Number(context.variantId || 0), Number(context.unitPrice || 0) || null);
       const attrs = Object.entries(added.attributes || context.attributes || {}).map(([k, v]) => `${k}: ${v}`).join(' • ');
       await saveConversation(psid, { state: 'chat', context: {} });
       await sendText(psid, `${added.name}${attrs ? ` (${attrs})` : ''} ×${quantity} nampidirina tao anaty panier.`);
@@ -369,6 +386,43 @@ async function handleText(psid, text) {
       await sendText(psid, help);
       return mainMenu(psid, 'Afaka misafidy amin’ny menu ianao, na manoratra izay tadiavinao amin’ny teny tsotra.');
     } catch { return mainMenu(psid, 'Tsy nahita ilay produit aho. Azonao faritana amin’ny teny hafa ve?'); }
+  }
+  // Price negotiation: first low offer receives a 90% counter; second offer gets the configured floor as final price.
+  if ((convo.state === 'select_variant' || convo.state === 'select_quantity') && context.productId && /^\d[\d .]*$/.test(message)) {
+    const offered = Number(message.replace(/[ .]/g, ''));
+    if (offered >= 1000) {
+      const rows = await query('SELECT name,price_display,price_minimum FROM products WHERE id=? AND is_active=1', [context.productId]);
+      if (!rows.length) return sendText(psid, 'Tsy hita intsony ilay produit.');
+      const displayed = Number(rows[0].price_display || 0);
+      const floor = Number(rows[0].price_minimum || 0) > 0 ? Math.min(displayed, Number(rows[0].price_minimum)) : displayed;
+      if (offered >= displayed) {
+        const accepted = Math.max(floor, Math.min(offered, displayed));
+        const next = { ...context, unitPrice: accepted, negotiationRound: 2 };
+        await saveConversation(psid, { state: convo.state, context: next });
+        await sendText(psid, `Ekena ny tolotrao ${accepted.toLocaleString('fr-FR')} Ar. Vidiny nifanarahana: ${accepted.toLocaleString('fr-FR')} Ar.`);
+        if (convo.state === 'select_quantity') return showQuantityControls(psid, next, Number(context.quantity || 1));
+        return sendText(psid, 'Tohizo ny fisafidianana couleur/taille/pointure.');
+      }
+      if (offered < floor) {
+        const round = Number(context.negotiationRound || 0);
+        if (round === 0) {
+          const counter = Math.max(floor, Math.round((displayed * 0.9) / 500) * 500);
+          const next = { ...context, negotiationRound: 1, lastOffer: offered, lastCounter: counter, unitPrice: displayed };
+          await saveConversation(psid, { state: convo.state, context: next });
+          return sendText(psid, `Misaotra tamin'ny tolotra ${offered.toLocaleString('fr-FR')} Ar. Afaka mampidina azy ho ${counter.toLocaleString('fr-FR')} Ar aho. Mbola afaka manolotra indray ianao.`);
+        }
+        const next = { ...context, unitPrice: floor, negotiationRound: 2, finalPrice: true };
+        await saveConversation(psid, { state: convo.state, context: next });
+        await sendText(psid, `Ny vidiny farany ambany dia ${floor.toLocaleString('fr-FR')} Ar. ${floor.toLocaleString('fr-FR')} Ar fix. Tsy afaka midina ambany intsony.`);
+        if (convo.state === 'select_quantity') return showQuantityControls(psid, next, Number(context.quantity || 1));
+        return sendText(psid, 'Tohizo ny fisafidianana couleur/taille/pointure.');
+      }
+      const next = { ...context, unitPrice: offered, negotiationRound: 2 };
+      await saveConversation(psid, { state: convo.state, context: next });
+      await sendText(psid, `Ekena ny ${offered.toLocaleString('fr-FR')} Ar. Prix convenu: ${offered.toLocaleString('fr-FR')} Ar.`);
+      if (convo.state === 'select_quantity') return showQuantityControls(psid, next, Number(context.quantity || 1));
+      return sendText(psid, 'Tohizo ny fisafidianana couleur/taille/pointure.');
+    }
   }
   if (convo.state === 'select_variant' && context.productId) {
     const selection = await getVariantSelection(context.productId, context.chosen || {});
