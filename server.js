@@ -661,6 +661,7 @@ async function ensureDatabaseCompatibility() {
     CONSTRAINT fk_variant_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
   )`);
   await ensureColumn("carts", "variant_id", "BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER product_id");
+  await ensureColumn("carts", "unit_price", "DECIMAL(12,2) NULL AFTER quantity");
   const cartIndexes = await query("SHOW INDEX FROM carts");
   if (cartIndexes.some(index => index.Key_name === "uniq_cart_item")) await query("ALTER TABLE carts DROP INDEX uniq_cart_item");
   const cartIndexesAfter = await query("SHOW INDEX FROM carts");
