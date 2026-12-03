@@ -170,3 +170,26 @@ Ataovy backup aloha, ary ampiharo indray mandeha ihany ny `migration_ai_auto_ads
 
 ### Zava-dehibe
 Ny import Facebook dia mbola miankina amin'ny Page Access Token, `META_PAGE_ID`, App Review/permissions ary ny fidirana amin'ny Page. Ny generation affiche dia miankina amin'ny Gemini Image API/model access sy Cloudinary. Tsy azo hamarinina tanteraka ireo antontan'isa ivelany raha tsy alefa amin'ny Render miaraka amin'ny credentials-nao. Aza mampiditra `.env`, token na password ao amin'ny ZIP/GitHub.
+
+
+## Réponse automatique aux commentaires Facebook (nouveau)
+
+Ny code dia mahazaka commentaires amin'ny Facebook Page amin'ny alalan'ny webhook `feed`:
+- AI no mamorona valiny fohy mifanaraka amin'ny commentaire sy ny catalogue.
+- Raha mangataka `MP`, `inbox`, `message privé` na `parler en privé` ilay olona, dia manandrana mandefa private reply amin'ilay commentaire.
+- Raha fanontaniana tsotra dia mamaly public comment.
+- Raha spam na tsy azo valiana amin'ny angona marina dia manao `skip`.
+- Voatahiry ao amin'ny `page_comment_auto_replies` ny comment ID mba tsy hamaly indroa.
+
+**Tsy mandeha avy hatrany**: avelao `AUTO_COMMENT_REPLY_ENABLED=false` aloha mandra-pahavitan'ny configuration Meta. Rehefa vonona dia apetraho ao amin'ny Render Environment:
+`AUTO_COMMENT_REPLY_ENABLED=true`
+
+Azo ovaina ao amin'ny `AUTO_COMMENT_INSTRUCTIONS` ny fomba famaliana. Ohatra: "Valio amin'ny teny Malagasy, fohy, sariaka; raha mangataka prix dia lazao ny prix affiché ao amin'ny catalogue; raha mangataka MP dia private reply."
+
+Ao amin'ny Meta Developers:
+1. Ao amin'ny Webhooks, fidio ny object **Page** ary ampio ny field **feed** (ary tazomy ny `messages` sy `messaging_postbacks`).
+2. Ataovy azo antoka fa manana ireo permissions ilaina ny app/Page access token: `pages_read_engagement`, `pages_manage_engagement`, `pages_messaging`; ary `pages_manage_metadata` raha ilaina amin'ny subscription Page.
+3. Ataovy azo antoka fa subscribed amin'ilay Page ny app amin'ny field `feed` sy Messenger fields.
+4. Andramo commentaire vaovao amin'ny Page rehefa voamarina ny webhook sy ny permissions.
+
+Fanamarihana: Meta no mamaritra ny fahafahan'ny Page mandefa private reply amin'ny commentaire sy ny fepetra/fe-potoana. Raha tsy eken'ny Meta ny private reply dia ho hita ao amin'ny Render Logs ny `PAGE COMMENT AUTO REPLY ERROR`. Tsy manao auto reply amin'ny commentaire taloha ny bot, ary tsy mamaly ny commentaire nosoratan'ny Page tenany.
