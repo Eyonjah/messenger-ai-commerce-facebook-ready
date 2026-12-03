@@ -141,6 +141,40 @@ async function analyzeImageWithFallback(imageUrl, products, caption = '') {
   return result.text.trim();
 }
 
+async function extractProductInfoFromImage(imageUrl, caption = '') {
+  const prompt = `Read this Facebook product advertisement image and its caption. Extract only facts explicitly visible or written. Never guess a price, stock, size, color, shoe size, material, delivery promise or warranty. Return JSON only: {"product_name":"","description":"","price_display":null,"attributes":{},"uncertain":[]}. Caption: ${caption || "-"}`;
+  let groqError = null;
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const response = await fetch(GROQ_URL, {
+        method: 'POST', headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageUrl } }] }], temperature: 0.1, max_tokens: 900 }),
+        signal: AbortSignal.timeout(45000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error?.message || `Groq vision error HTTP ${response.status}`);
+      const text = data.choices?.[0]?.message?.content;
+      if (!text) throw new Error('Groq vision empty response');
+      return String(text).trim();
+    } catch (error) { groqError = error; console.warn('[AI] Groq post image extraction failed; trying Gemini:', error.message); }
+  }
+  const ai = getClient();
+  if (ai) {
+    try {
+      const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error('Could not download Facebook post image');
+      const mimeType = (response.headers.get('content-type') || '').split(';')[0];
+      if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) throw new Error('Unsupported Facebook image type');
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Facebook image exceeds 10 MB');
+      const result = await generateContentWithRetry(ai, { model: process.env.GEMINI_MODEL || 'gemini-3.8-flash', contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }] });
+      if (result?.text) return result.text.trim();
+    } catch (error) { console.error('[AI] Gemini post image extraction failed:', error.message); if (groqError) throw new Error(`Groq and Gemini image reading failed: ${groqError.message}; ${error.message}`); throw error; }
+  }
+  if (groqError) throw groqError;
+  throw new Error('No vision model configured.');
+}
+
 async function answerWithGemini({ message, products, history = [] }) {
   const ai = getClient();
   const catalogue = (products || []).map(p =>
@@ -159,4 +193,4 @@ async function answerWithGemini({ message, products, history = [] }) {
     throw error;
   }
 }
-module.exports = { answerWithGemini, analyzeImageWithFallback, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
+module.exports = { answerWithGemini, analyzeImageWithFallback, extractProductInfoFromImage, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
