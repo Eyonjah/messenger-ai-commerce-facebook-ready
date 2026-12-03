@@ -101,13 +101,23 @@ async function generateGeminiImagePoster(product, sourceImage) {
 
 async function generatePoster(product) {
   const sourceImage = await readProductImage(product.image_url);
-  const finalPng = await generateGeminiImagePoster(product, sourceImage);
+  let finalPng, generationMode = 'gemini-image';
+  try {
+    finalPng = await generateGeminiImagePoster(product, sourceImage);
+  } catch (error) {
+    // Groq is the primary text/vision assistant, not an image generator.
+    // When the Gemini image quota is unavailable, make a branded poster from
+    // the real product photo instead of failing the whole workflow.
+    console.warn('[POSTER] Gemini image generation unavailable; using real-photo poster fallback:', error.message);
+    finalPng = await makeProductPoster(product, sourceImage);
+    generationMode = 'real-photo-template';
+  }
   const uploaded = await uploadBuffer(finalPng, 'messenger-commerce/posters');
   const saved = await query(
     'INSERT INTO poster_assets (product_id,title,public_id,image_url,created_at,expires_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP,DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 DAY))',
     [product.id, product.name, uploaded.public_id, uploaded.secure_url]
   );
-  return { id: saved.insertId, image_url: uploaded.secure_url, expires_at: new Date(Date.now()+30*86400000).toISOString() };
+  return { id: saved.insertId, image_url: uploaded.secure_url, generation_mode: generationMode, expires_at: new Date(Date.now()+30*86400000).toISOString() };
 }
 async function cleanupExpiredPosters() {
   if (!cloudReady()) return { deleted: 0, skipped: true };
