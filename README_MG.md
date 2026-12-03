@@ -141,3 +141,19 @@ Ao amin'ny dashboard, ampidiro ny faritra sy ny frais livraison (Ar). Ireo tarif
 - Tsy misy automatique payment confirmation. Ny SMS dia porofo hojerena fotsiny; zahao amin'ny kaonty officiel an'ny opérateur ny transaction.
 - Ny affiche Cloudinary dia mbola voafafa ho azy rehefa afaka 30 andro; ny sary produit raikitra tsy voafafa amin'izany cleanup izany.
 - Ny Render Free dia mety hatory rehefa tsy ampiasaina; mety hisy fotoana fiandrasana amin'ny hafatra voalohany.
+
+
+## Fanampiny: AI Image, import Page ary publicité automatique
+
+- `GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1` no model génération image default. Mila `GEMINI_API_KEY` manana fidirana amin'ny image generation; mety hisy sarany. Groq no manoratra ny description/copy aloha, Gemini no fallback. Groq vision no mamaky sary publication aloha, Gemini vision no fallback.
+- Ao amin'ny dashboard: **Maka ireo publication Page** dia maka ny 50 post farany amin'ny Page. Mila Meta permissions `pages_read_engagement` sy `pages_read_user_content`. Ny AI dia manangona anarana/description/prix raha hita mazava. Ny post dia miditra ao amin'ny queue; afaka mamorona produit draft amin'ny stock 0 ny admin, avy eo manamarina prix, stock, couleur, taille ary pointure. Tsy amidy raha stock 0.
+- **IA Description** manatsara description; aseho amin'ny admin aloha ary tsy voatahiry raha tsy ekeny.
+- **Publication automatique Page**: amboary ora isan'andro isaky ny produit. Mamorona texte sy affiche Gemini vaovao isan'andro ary mamoaka ao amin'ny Facebook Page. Rehefa stock 0 dia désactive ny planning. `APP_TIMEZONE=Indian/Antananarivo`. Raha Render Free matory ny service, tsy azo antoka ny fandefasana amin'ny ora voatondro; mila service mandeha foana na cron externe.
+- **Facebook Groups**: tsy misy intsony ny Groups API ofisialin'i Meta (nesorina tamin'ny 22 Aprily 2024). Noho izany tsy manao auto-post amin'ny groupe ilay app; mitahiry texte/sary sy rohy groupe hozaraina manuel izy. Aza mampiasa browser automation na cookies/session scraping satria mety handika ny fitsipiky ny Meta sy hampidi-doza ny kaonty.
+- Fiteny: amin’ny fidirana voalohany dia misafidy Malagasy / Français / English ny client. Tehirizina ao amin’ny customers.preferred_language; ny AI dia mamaly amin’ny fiteny ampiasain’ny client amin’ny hafatra farany.
+- Client: omena code automatique `CL-0000001` ny mpanjifa voalohany sy ny manaraka. Tehirizina ny anarana feno, téléphone ary adresse de livraison. Amin’ny checkout dia angonina ny anarana sy téléphone raha mbola tsy misy; ny adresse exacte angonina amin’ny livraison.
+- Variantes: ao amin’ny Messenger dia aseho ny options sy stock isaky ny combinaison (Couleur/Taille/Pointure) mbola misy. Quantity: manoratra isa ny client; avy eo misy Ajouter au panier / Hanova quantité / Annuler. Rehefa manampy dia aseho avy hatrany ny panier.
+
+### Migration vaovao
+
+Ataovy backup aloha, ary ampiharo indray mandeha ihany ny `migration_ai_auto_ads_import.sql`. Tsy mila averina ny migration efa nampiharina taloha.
