@@ -157,3 +157,16 @@ Ao amin'ny dashboard, ampidiro ny faritra sy ny frais livraison (Ar). Ireo tarif
 ### Migration vaovao
 
 Ataovy backup aloha, ary ampiharo indray mandeha ihany ny `migration_ai_auto_ads_import.sql`. Tsy mila averina ny migration efa nampiharina taloha.
+
+
+## Fanamboarana sy fanavaozana 03-12-2026
+
+- Rehefa manomboka ny serveur dia manao fanamarinana/additive migration ho an'ny colonnes client, variantes, panier, commandes, conversations, import Facebook, programmation publicité ary historique affiche. Tsy mamafa produits na commandes izany.
+- Ny Gemini Image request dia mandefa sary source JPEG ary mangataka valiny `image/jpeg` satria io no format eken'ilay endpoint amin'ity configuration ity.
+- Ny import Page dia mamaky ny `published_posts` ary mamerina ny antsipirian'ny Meta error (code/subcode) raha tsy ampy token na permissions. Mila Page Access Token sy permissions Meta mifanaraka amin'ny Page-nao izany; tsy afaka mandresy permission denial ny code.
+- Ao amin'ny menu Messenger dia misy foana ny safidy Fiteny/Langue sy rohy WhatsApp: https://wa.me/261344675687 (034 46 756 87). Tsindrio indray mandeha ny bokotra “Apetraho ny menu Messenger” ao amin'ny dashboard aorian'ny deploy.
+- Ny dashboard dia mampiseho hafatra mazava raha mamerina HTML fa tsy JSON ny serveur. Ny endpoint `/api/orders` dia mitantana ny tsy fisian'ny `client_code` fa tsy tokony hampijanona ny processus.
+- Ny fanamboarana variantes dia mampiseho ihany koa ireo variantes stock 0 ao amin'ny admin mba hahafahana manitsy azy; ny bot kosa mbola tsy manolotra safidy tsy misy stock amin'ny client.
+
+### Zava-dehibe
+Ny import Facebook dia mbola miankina amin'ny Page Access Token, `META_PAGE_ID`, App Review/permissions ary ny fidirana amin'ny Page. Ny generation affiche dia miankina amin'ny Gemini Image API/model access sy Cloudinary. Tsy azo hamarinina tanteraka ireo antontan'isa ivelany raha tsy alefa amin'ny Render miaraka amin'ny credentials-nao. Aza mampiditra `.env`, token na password ao amin'ny ZIP/GitHub.
