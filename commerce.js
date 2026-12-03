@@ -85,7 +85,10 @@ async function addToCart(psid, productId, quantity, variantId = 0) {
     }
     const [existing] = await conn.execute('SELECT id,quantity FROM carts WHERE psid=? AND product_id=? AND variant_id=? FOR UPDATE', [psid, productId, Number(variantId) || 0]);
     const combined = (existing[0]?.quantity || 0) + quantity;
-    if (available < combined) throw new Error(`Stock disponible ${available} ihany ho an'ity variante ity.`);
+    if (available < combined) {
+      const remaining = Math.max(0, available - Number(existing[0]?.quantity || 0));
+      throw new Error(`Stock total ${available}; efa ao anaty panier ${Number(existing[0]?.quantity || 0)}. Mbola azo ampiana ${remaining} ihany amin'ity variante ity.`);
+    }
     if (existing.length) await conn.execute('UPDATE carts SET quantity=? WHERE id=?', [combined, existing[0].id]);
     else await conn.execute('INSERT INTO carts (psid,product_id,variant_id,quantity) VALUES (?,?,?,?)', [psid, productId, Number(variantId) || 0, quantity]);
     await conn.commit();
