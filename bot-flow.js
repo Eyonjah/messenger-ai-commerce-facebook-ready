@@ -1,7 +1,7 @@
 const { query } = require('./db');
 const { answerWithGemini, analyzeImageWithFallback } = require('./gemini');
 const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
-const { sendText, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
+const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
 
 const HANDOVER_TIMEOUT_MS = 15 * 60 * 1000;
 const PICKUP_ADDRESS = 'Tanambao Fianarantsoa - Fiangonana katolika';
@@ -91,7 +91,12 @@ async function showProductPhotos(psid, productId, productName) {
     const rows = await query('SELECT image_url FROM products WHERE id=?', [productId]);
     if (rows[0]?.image_url && /^https:\/\//i.test(rows[0].image_url)) photos.push(rows[0].image_url);
   }
-  if (photos.length) await sendGenericTemplate(psid, photos.slice(0,3).map((url,i) => ({ title: `${productName} • Sary ${i+1}/${Math.min(photos.length,3)}`, image_url: url, buttons: [] })));
+  if (photos.length) {
+    await sendText(psid, `Sarin'ny ${productName}:`);
+    for (const url of photos.slice(0, 3)) {
+      await sendImage(psid, url);
+    }
+  }
   return photos.length;
 }
 async function showProducts(psid, search = '') {
