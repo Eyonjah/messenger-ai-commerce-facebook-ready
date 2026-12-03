@@ -10,7 +10,9 @@ const MAIN_MENU = [
   { title: '🛒 Panier', payload: 'CART' },
   { title: '📦 Commander', payload: 'CHECKOUT' },
   { title: '🚚 Livraison', payload: 'DELIVERY_FEES' },
-  { title: '👤 Admin humain', payload: 'HUMAN_HANDOVER' }
+  { title: '👤 Admin humain', payload: 'HUMAN_HANDOVER' },
+  { title: '🌐 Fiteny / Langue', payload: 'LANGUAGE_MENU' },
+  { title: 'WhatsApp 034 46 756 87', payload: 'WHATSAPP_CONTACT' }
 ];
 function parseContext(row) {
   if (!row?.context_json) return {};
@@ -68,9 +70,9 @@ async function mainMenu(psid, text = '') {
     en: ['🔎 Find a product','🛍️ Catalogue','🛒 Cart','📦 Checkout','🚚 Delivery','👤 Human support']
   };
   const labels = menus[language] || menus.mg;
-  const payloads = ['SEARCH_PRODUCT','CATALOGUE','CART','CHECKOUT','DELIVERY_FEES','HUMAN_HANDOVER'];
+  const payloads = ['SEARCH_PRODUCT','CATALOGUE','CART','CHECKOUT','DELIVERY_FEES','HUMAN_HANDOVER','LANGUAGE_MENU'];
   const defaultText = language === 'fr' ? 'Bienvenue ! Que souhaitez-vous faire ?' : language === 'en' ? 'Welcome! What would you like to do?' : 'Tongasoa! Inona no tianao hatao?';
-  return sendQuickReplies(psid, text || defaultText, payloads.map((payload, i) => ({ title: labels[i], payload })));
+  return sendQuickReplies(psid, text || defaultText, [...payloads.map((payload, i) => ({ title: labels[i] || '🌐 Fiteny', payload })), { title: 'WhatsApp 034 46 756 87', payload: 'WHATSAPP_CONTACT' }]);
 }
 async function showProducts(psid, search = '') {
   const products = await listProducts(search);
@@ -195,6 +197,8 @@ async function handlePayload(psid, payload, text = '') {
     await query('UPDATE customers SET preferred_language=? WHERE psid=?', [language, psid]);
     return mainMenu(psid, language === 'fr' ? 'Langue française enregistrée.' : language === 'en' ? 'English selected.' : 'Voatahiry ny teny Malagasy.');
   }
+  if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);
+  if (payload === 'WHATSAPP_CONTACT') return sendText(psid, 'Afaka mifandray aminay amin’ny WhatsApp ianao: https://wa.me/261344675687 (034 46 756 87).');
   if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
     await saveConversation(psid, { handover: true, state: 'human', context: {}, startHandover: true });
