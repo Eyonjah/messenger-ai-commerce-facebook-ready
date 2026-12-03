@@ -1,287 +1,162 @@
-
-const { GoogleGenAI } = require("@google/genai");
+const { GoogleGenAI } = require('@google/genai');
 
 const RETRY_DELAYS_MS = [2000, 4000];
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 function getStatus(error) {
-  const direct = Number(
-    error?.status ||
-    error?.statusCode ||
-    error?.response?.status ||
-    0
-  );
-
+  const direct = Number(error?.status || error?.statusCode || error?.response?.status || 0);
   if (direct) return direct;
-
-  const message = String(error?.message || error || "");
-
-  const match = message.match(/\b(400|401|403|408|429|500|502|503|504)\b/);
-
+  const match = String(error?.message || error || '').match(/\b(400|401|403|408|429|500|502|503|504)\b/);
   return match ? Number(match[1]) : 0;
 }
-
 function isQuotaError(error) {
-  const status = getStatus(error);
-  const message = String(error?.message || error || "").toLowerCase();
-
-  return status === 429 ||
-    /resource_exhausted|quota exceeded|rate.?limit/.test(message);
+  const message = String(error?.message || error || '').toLowerCase();
+  return getStatus(error) === 429 || /resource_exhausted|quota exceeded|rate.?limit/.test(message);
 }
-
 function isTemporaryGeminiError(error) {
-  const status = getStatus(error);
-  const message = String(error?.message || error || "").toLowerCase();
-
-  return [408, 429, 500, 502, 503, 504].includes(status) ||
-    /temporar|unavailable|high demand|rate.?limit|overloaded|internal error|econnreset|etimedout|network|resource_exhausted/.test(message);
+  const message = String(error?.message || error || '').toLowerCase();
+  return [408, 429, 500, 502, 503, 504].includes(getStatus(error)) || /temporar|unavailable|high demand|rate.?limit|overloaded|internal error|econnreset|etimedout|network|resource_exhausted/.test(message);
 }
-
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
 function getClient() {
-  if (!process.env.GEMINI_API_KEY) return null;
-
-  return new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY
-  });
+  return process.env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }) : null;
 }
-
-// 429: tsy manao retry.
-// 503 sy network errors: retry voafetra.
 async function generateContentWithRetry(ai, request) {
   for (let attempt = 0; ; attempt++) {
-    try {
-      return await ai.models.generateContent(request);
-
-    } catch (error) {
-      if (isQuotaError(error)) {
-        console.warn("[GEMINI] Quota/rate limit reached. No retry.");
-        throw error;
-      }
-
-      if (
-        !isTemporaryGeminiError(error) ||
-        attempt >= RETRY_DELAYS_MS.length
-      ) {
-        throw error;
-      }
-
-      const delay = RETRY_DELAYS_MS[attempt];
-
-      console.warn(
-        `[GEMINI] Temporary error. Retry ${attempt + 1}/${RETRY_DELAYS_MS.length} in ${delay}ms.`
-      );
-
-      await sleep(delay);
+    try { return await ai.models.generateContent(request); }
+    catch (error) {
+      if (isQuotaError(error) || !isTemporaryGeminiError(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
+      await sleep(RETRY_DELAYS_MS[attempt]);
     }
   }
 }
-
 function convertGoogleContents(contents) {
-  if (typeof contents === "string") {
-    return [
-      {
-        role: "user",
-        content: contents
-      }
-    ];
-  }
-
-  if (!Array.isArray(contents)) {
-    return [
-      {
-        role: "user",
-        content: String(contents || "")
-      }
-    ];
-  }
-
-  return contents.map(item => {
-    const role = item.role === "model" ? "assistant" : item.role;
-
-    const content = (item.parts || [])
-      .map(part => part.text || "")
-      .filter(Boolean)
-      .join("\n");
-
-    return {
-      role: role === "assistant" ? "assistant" : "user",
-      content
-    };
-  }).filter(item => item.content);
+  if (typeof contents === 'string') return [{ role: 'user', content: contents }];
+  if (!Array.isArray(contents)) return [{ role: 'user', content: String(contents || '') }];
+  return contents.map(item => ({
+    role: item.role === 'model' ? 'assistant' : 'user',
+    content: (item.parts || []).map(part => part.text || '').filter(Boolean).join('\n')
+  })).filter(item => item.content);
 }
-
 async function generateWithGroq(messages) {
-  if (!process.env.GROQ_API_KEY) {
-    throw new Error("GROQ_API_KEY is not configured.");
-  }
-
-  const model =
-    process.env.GROQ_MODEL || "openai/gpt-oss-20b";
-
+  if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY is not configured.');
   const controller = new AbortController();
-
-  const timeout = setTimeout(
-    () => controller.abort(),
-    30000
-  );
-
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
     const response = await fetch(GROQ_URL, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.5,
-        max_tokens: 1200
-      }),
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: process.env.GROQ_MODEL || 'openai/gpt-oss-20b', messages, temperature: 0.5, max_tokens: 1200 }),
       signal: controller.signal
     });
-
     const data = await response.json().catch(() => ({}));
-
     if (!response.ok) {
-      const error = new Error(
-        data.error?.message ||
-        `Groq API error: HTTP ${response.status}`
-      );
-
+      const error = new Error(data.error?.message || `Groq API error: HTTP ${response.status}`);
       error.status = response.status;
-      error.provider = "groq";
-
       throw error;
     }
-
-    const text = data.choices?.[0]?.message?.content;
-
-    if (!text) {
-      throw new Error("Groq returned an empty response.");
-    }
-
-    console.log("[AI] Reply generated by Groq:", model);
-
-    return text.trim();
-
-  } finally {
-    clearTimeout(timeout);
-  }
+    const result = data.choices?.[0]?.message?.content;
+    if (!result) throw new Error('Groq returned an empty response.');
+    console.log('[AI] Reply generated by Groq:', process.env.GROQ_MODEL || 'openai/gpt-oss-20b');
+    return result.trim();
+  } finally { clearTimeout(timeout); }
 }
-
-// Gemini aloha, avy eo Groq raha tsy mandeha.
 async function generateContentWithFallback(ai, request) {
-  let geminiError = null;
+  let groqError = null;
+  if (process.env.GROQ_API_KEY) {
+    try { return { text: await generateWithGroq(convertGoogleContents(request.contents)) }; }
+    catch (error) {
+      groqError = error;
+      console.error('[AI] Groq failed; trying Gemini:', { status: getStatus(error), message: error.message });
+    }
+  } else console.warn('[AI] GROQ_API_KEY missing; trying Gemini.');
 
   if (ai) {
     try {
       const result = await generateContentWithRetry(ai, request);
-
-      if (result?.text) {
-        console.log("[AI] Reply generated by Gemini.");
-        return result;
-      }
-
-      throw new Error("Gemini returned an empty response.");
-
+      if (result?.text) { console.log('[AI] Reply generated by Gemini fallback.'); return result; }
+      throw new Error('Gemini returned an empty response.');
     } catch (error) {
-      geminiError = error;
-
-      console.error("[AI] Gemini failed; trying Groq:", {
-        status: getStatus(error),
-        quota: isQuotaError(error),
-        message: error.message
-      });
+      console.error('[AI] Gemini fallback failed:', { status: getStatus(error), message: error.message });
+      if (groqError) throw new Error(`Groq and Gemini failed. Groq: ${groqError.message}; Gemini: ${error.message}`);
+      throw error;
     }
-  } else {
-    console.warn("[AI] Gemini API key missing; trying Groq.");
   }
-
-  if (process.env.GROQ_API_KEY) {
-    const messages = convertGoogleContents(request.contents);
-
-    const text = await generateWithGroq(messages);
-
-    return { text };
-  }
-
-  if (geminiError) throw geminiError;
-
-  throw new Error(
-    "No AI provider configured. Add GEMINI_API_KEY or GROQ_API_KEY."
-  );
+  if (groqError) throw groqError;
+  throw new Error('No AI provider configured. Add GROQ_API_KEY or GEMINI_API_KEY.');
+}
+async function generateTextWithFallback(prompt, options = {}) {
+  const ai = getClient();
+  const contents = [{ role: 'user', parts: [{ text: String(prompt) }] }];
+  const result = await generateContentWithFallback(ai, {
+    model: options.model || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    contents
+  });
+  return result.text || '';
 }
 
-async function answerWithGemini({
-  message,
-  products,
-  history = []
-}) {
-  const ai = getClient();
-
-  const catalogue = (products || []).map(p =>
-    `ID ${p.id}: ${p.name}; vidiny aseho ${p.price_display} Ar; stock ${p.stock}; famaritana: ${p.description || "-"}`
-  ).join("\n");
-
-  const system = `
-Ianao no mpivarotra an-tserasera amin'ny Messenger.
-Mamaly amin'ny teny nampiasain'ny client (Malagasy na Français).
-
-Miresaha am-pitiavana, mazava, fohy ary manaja.
-Afaka manazava sy manampy mifidy entana ianao.
-
-Catalogue sy stock marina:
-${catalogue || "Tsy misy produit ao amin'ny catalogue."}
-
-Fitsipika:
-- Aza mamorona produit, vidiny, stock, frais na fampanantenana tsy hita ao amin'ny angona.
-- Aza mampiseho na mamoaka ny prix minimum.
-- Ny prix final dia tantanan'ny tompon'andraikitra.
-- Raha te hividy ilay client dia tariho hampiasa: "ajouter [ID] [isa]".
-- Raha misy fanontaniana tsy hainao, olana, fitarainana, na fangatahana olona dia lazao fa ampitaina amin'ny mpitantana.
-- Tsy mandray na manamarina paiement ianao.
-- Ny commande dia pending_payment mandra-panamarihan'ny admin.
-`;
-
-  const contents = [
-    ...history.slice(-6).map(h => ({
-      role: h.role === "assistant" ? "model" : "user",
-      parts: [{ text: h.text }]
-    })),
-    {
-      role: "user",
-      parts: [{
-        text: `${system}\n\nHafatra farany: ${message}`
-      }]
+async function analyzeImageWithFallback(imageUrl, products, caption = '') {
+  const catalogue = (products || []).map(p => `ID ${p.id}: ${p.name}; description: ${p.description || '-'}; stock: ${p.available_stock ?? p.stock}`).join('\n');
+  const prompt = `Ampitahao amin'ny catalogue eto ambany ny entana hita amin'ny sary. Raha misy tena mifanaraka dia avereno ny ID marina. Aza mamorona ID na produit. Raha tsy azonao antoka dia product_id=null. Valio JSON ihany: {"product_id": number|null, "reason": "..."}. Hafatra/caption client: ${caption || '-'}\nCATALOGUE:\n${catalogue}`;
+  let groqError = null;
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const response = await fetch(GROQ_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.GROQ_VISION_MODEL || process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageUrl } }] }],
+          temperature: 0.1,
+          max_tokens: 300
+        })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error?.message || `Groq vision error: HTTP ${response.status}`);
+      const text = data.choices?.[0]?.message?.content;
+      if (!text) throw new Error('Groq vision returned an empty response.');
+      console.log('[AI] Product image analyzed by Groq:', process.env.GROQ_VISION_MODEL || process.env.GROQ_MODEL);
+      return String(text).trim();
+    } catch (error) {
+      groqError = error;
+      console.warn('[AI] Groq vision failed; trying Gemini:', error.message);
     }
+  }
+  const ai = getClient();
+  if (!ai) throw groqError || new Error('No vision provider configured.');
+  const parsed = new URL(imageUrl);
+  if (parsed.protocol !== 'https:') throw new Error('Image URL must use HTTPS.');
+  const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error('Tsy afaka naka ny sary nalefan’ny client.');
+  const mimeType = (response.headers.get('content-type') || '').split(';')[0];
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw new Error('JPEG, PNG na WEBP ihany no azo vakiana.');
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Lehibe loatra ny sary (max 10 MB).');
+  const result = await generateContentWithRetry(ai, {
+    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
+  });
+  if (!result?.text) throw new Error('Gemini vision returned an empty response.');
+  console.log('[AI] Product image analyzed by Gemini fallback.');
+  return result.text.trim();
+}
+
+async function answerWithGemini({ message, products, history = [] }) {
+  const ai = getClient();
+  const catalogue = (products || []).map(p =>
+    `ID ${p.id}: ${p.name}; vidiny aseho ${p.price_display} Ar; stock disponible ${p.available_stock ?? p.stock}; famaritana: ${p.description || '-'}`
+  ).join('\n');
+  const system = `Ianao no mpivarotra an-tserasera amin'ny Messenger. Mamaly amin'ny teny nampiasain'ny client (Malagasy na Français). Miresaha am-pitiavana, mazava, fohy ary manaja. Aza mamorona produit, vidiny, stock, frais na fampanantenana tsy hita ao amin'ny angona. Aza mampiseho na mamoaka ny prix minimum. Ny prix final dia tantanan'ny tompon'andraikitra. Amporisiho hampiasa ny bokotra/menu; aza manery azy hitendry baiko. Raha tsy hainy ny mampiasa menu dia tariho tsikelikely amin'ny teny tsotra. Tsy mandray na manamarina paiement ianao. Ny commande dia pending_payment mandra-panamarihan'ny admin. Raha mila couleur/taille/pointure dia ireo safidy misy stock ihany no azo atolotra.\n\nCatalogue sy stock marina:\n${catalogue || 'Tsy misy produit ao amin’ny catalogue.'}`;
+  const contents = [
+    ...history.slice(-6).map(h => ({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: h.text }] })),
+    { role: 'user', parts: [{ text: `${system}\n\nHafatra farany: ${message}` }] }
   ];
-
   try {
-    const result = await generateContentWithFallback(ai, {
-      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
-      contents
-    });
-
-    return result.text ||
-      "Azafady, avereno kely ny fanontanianao.";
-
+    const result = await generateContentWithFallback(ai, { model: process.env.GEMINI_MODEL || 'gemini-3.8-flash', contents });
+    return result.text || 'Azafady, avereno kely ny fanontanianao.';
   } catch (error) {
-    console.error("[AI] All providers failed:", {
-      status: getStatus(error),
-      message: error.message
-    });
-
+    console.error('[AI] All providers failed:', { status: getStatus(error), message: error.message });
     throw error;
   }
 }
-
-module.exports = {
-  answerWithGemini,
-  generateContentWithRetry,
-  generateContentWithFallback,
-  isTemporaryGeminiError,
-  isQuotaError
-};
+module.exports = { answerWithGemini, analyzeImageWithFallback, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
