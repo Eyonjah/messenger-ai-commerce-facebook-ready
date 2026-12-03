@@ -11,7 +11,7 @@
     h1{font-size:25px} input,button{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px}
     button{background:#175cd3;color:white;border:0;cursor:pointer} table{width:100%;border-collapse:collapse}
     td,th{text-align:left;padding:9px;border-bottom:1px solid #e8ebf1} small{color:#657085}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px} textarea,select{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px;max-width:100%} .muted{color:#657085;font-size:13px}.groupitem{display:inline-block;background:#f1f4f9;padding:7px;border-radius:8px;margin:4px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}.modal{display:none;position:fixed;inset:0;background:#0b1220aa;z-index:99;overflow:auto;padding:24px}.modalbox{background:white;max-width:900px;margin:30px auto;padding:20px;border-radius:14px}.modalbox input{width:95%;box-sizing:border-box}.modalbox table input{min-width:90px}.modalhead{display:flex;justify-content:space-between;align-items:center;gap:10px} textarea,select{padding:10px;border:1px solid #ccd3df;border-radius:8px;margin:4px;max-width:100%} .muted{color:#657085;font-size:13px}.groupitem{display:inline-block;background:#f1f4f9;padding:7px;border-radius:8px;margin:4px}
   </style>
 </head>
 <body><main>
@@ -38,7 +38,7 @@
     <button onclick="addProduct()">Enregistrer produit</button>
   </section>
   <section class="card"><h2>Produits sy sariny</h2><p class="muted">Produit tsirairay dia manana sary raikitra. Ampidiro indray mandeha ny sariny; io foana no ampiasaina amin'ny affiche sy publicité rehetra momba azy. Azonao soloina rehefa ilaina.</p><div id="products">Tsindrio Midira / Refresh.</div></section>
-  <section class="card"><h2>Variantes, couleur, taille, pointure</h2><p class="muted">Ampiasao ny bokotra “Variantes” eo amin’ny produit. Ampidiro combinaison iray isaky ny ligne amin’ny endrika JSON. Ohatra: [{"attributes":{"Couleur":"Noir","Taille":"M"},"stock":5},{"attributes":{"Couleur":"Blanc","Taille":"L"},"stock":2}]. Ny client dia tsy hahita afa-tsy combinaison sy safidy mbola misy stock.</p></section>
+  <section class="card"><h2>Variantes, couleur, taille, pointure</h2><p class="muted">Fenoy amin'ny tableau tsotra ny couleur sy taille/pointure ary stock isaky ny combinaison. Rehefa misafidy produit ny client dia miseho aloha ny sary, avy eo ny couleur misy stock, ary manaraka ny taille na pointure mifanaraka aminy.</p></section>
   <section class="card"><h2>Frais livraison</h2><div class="grid"><input id="rateArea" placeholder="Faritra / Quartier"><input id="rateFee" type="number" min="0" placeholder="Frais (Ar)"></div><button onclick="saveRate()">Enregistrer frais</button><div id="rates"></div></section>
   <section class="card"><h2>Resaka mila admin humain</h2><p class="muted">Rehefa mamaly ny admin dia havaozina ny fotoana. Raha tsy misy activité admin mandritra ny 15 minitra dia miverina ho azy ny bot.</p><div id="conversations"></div></section>
   <section class="card"><h2>Mes groupes Facebook</h2>
@@ -54,7 +54,7 @@
     <h3>Affiche automatique — 1080 × 1350</h3>
     <div id="selectedProductImage" class="muted">Safidio aloha ny produit hijerena ny sariny.</div>
     <p><label>Modifier la photo du produit choisi <input id="posterProductPhoto" type="file" accept="image/png,image/jpeg,image/webp"></label> <button onclick="uploadPosterProductPhoto()">Enregistrer / remplacer la photo</button></p>
-    <p class="muted">Ny Gemini Image no mamorona décor publicitaire vaovao ary mitahiry ny affiche. Ampiana amin’ny serveur ny anarana sy vidiny marina. Ny affiche vita dia tehirizina 30 andro; ny sary produit dia mitoetra.</p>
+    <p class="muted">Raha misy quota Gemini Image dia mamorona décor publicitaire vaovao. Raha voafetra ny quota dia mamorona affiche automatique amin’ny sary tena izy sy design an’ny boutique, mba tsy hijanona ny asa. Ampiana amin’ny serveur ny anarana sy vidiny marina. Ny affiche vita dia tehirizina 30 andro; ny sary produit dia mitoetra.</p>
     <button onclick="makeCreative()">Créer l'affiche avec la photo du produit</button>
     <div id="posterStatus" class="muted"></div>
     <img id="posterPreview" alt="Aperçu affiche IA" style="display:none;width:min(100%,420px);border-radius:12px;margin-top:12px">
@@ -68,13 +68,15 @@
     <button onclick="importPagePosts()">⟳ Maka ireo publication Page</button><div id="importStatus" class="muted"></div><div id="importedPosts"></div>
   </section>
   <section class="card"><h2>Publication automatique isan'andro — Facebook Page</h2>
-    <p class="muted">Mamokatra description vaovao sy affiche Gemini Image vaovao isan'andro ilay bot, ary mamoaka azy ao amin'ny Facebook Page amin'ny ora voafidy. Rehefa lany stock dia ajanony ho azy. Tsy afaka manao auto-post amin'ny Facebook Groups amin'ny API Meta ofisialy intsony ny application.</p>
+    <p class="muted">Mamokatra description vaovao sy affiche isan'andro ilay bot (Gemini Image raha misy quota, raha tsy izany dia affiche automatique avy amin'ny sary tena izy), ary mamoaka azy ao amin'ny Facebook Page amin'ny ora voafidy. Rehefa lany stock dia ajanony ho azy. Tsy afaka manao auto-post amin'ny Facebook Groups amin'ny API Meta ofisialy intsony ny application.</p>
     <div class="grid"><select id="autoAdProduct"><option value="">-- Produit --</option></select><input id="autoAdTime" type="time" value="09:00"><label><input id="autoAdEnabled" type="checkbox" checked> Alefa isan'andro</label></div>
     <button onclick="saveAutoAd()">Enregistrer programmation</button><div id="autoAdStatus" class="muted"></div><div id="autoAdList"></div>
   </section>
   <section class="card"><h2>Historique publicités</h2><div id="campaigns"></div></section>
   <section class="card"><h2>Commandes</h2><div id="orders">Tsindrio Midira / Refresh.</div></section>
   <section class="card"><h2>SMS de paiement reçus</h2><small>Jereo ao amin’ny application MVola/Orange Money/Airtel Money aloha fa tena tafiditra ny vola. Avy eo vao ampifandraiso amin’ny commande.</small><div id="smsInbox">Tsindrio Midira / Refresh.</div></section>
+  <div id="variantModal" class="modal"><div class="modalbox"><div class="modalhead"><h2 id="variantTitle">Variantes produit</h2><button onclick="closeVariantEditor()">Fermer</button></div><p class="muted">Ligne iray = combinaison iray tena misy stock. Fenoy Couleur, Taille na Pointure araka izay ampiasaina amin'ilay produit, ary soraty ny stock. Ohatra: Noir / M / (vide) / 5.</p><div style="overflow:auto"><table id="variantTable"><thead><tr><th>Couleur disponible</th><th>Taille</th><th>Pointure</th><th>Stock</th><th></th></tr></thead><tbody></tbody></table></div><button onclick="addVariantRow()">+ Ajouter ligne</button> <button onclick="saveVariantTable()">Enregistrer les variantes</button><span id="variantStatus" class="muted"></span></div></div>
+  <div id="photoModal" class="modal"><div class="modalbox"><div class="modalhead"><h2 id="photoTitle">Photos réelles du produit</h2><button onclick="$('photoModal').style.display='none'">Fermer</button></div><p class="muted">Maximum 3 photos réelles par produit. Les clients peuvent les voir avant de choisir la couleur et la taille.</p><div id="photoTable"></div></div></div>
   <script>
     const $=id=>document.getElementById(id);
     const headers=()=>({'Content-Type':'application/json','x-admin-token':$('token').value});
@@ -99,7 +101,7 @@
           $('autoAdList').innerHTML=schedules.map(x=>`<div class="groupitem"><b>${esc(x.product_name)}</b> — ${esc(x.publish_time)} — ${x.is_enabled?'Mandeha':'Miato'} ${x.last_run_date?`(farany: ${esc(x.last_run_date)})`:''} <button onclick="stopAutoAd(${x.product_id})">Ajanona</button></div>`).join('')||'Tsy mbola misy programmation.';
         } catch(e) { $('autoAdList').textContent=e.message; }
         try { renderImportedPosts(await api('/api/facebook/imported-posts')); } catch(e) { $('importedPosts').textContent=e.message; }
-        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Modifier / Variantes / Image / Supprimer</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><button onclick="editProduct(${x.id})">Modifier</button> <button onclick="improveDescription(${x.id})">IA Description</button> <button onclick="manageVariants(${x.id})">Couleur / Taille / Pointure</button><br><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Modifier l'image</button><br>${x.is_active?`<button style="background:#b42318" onclick="deleteProduct(${x.id})">Supprimer</button>`:`<button style="background:#067647" onclick="restoreProduct(${x.id})">Réactiver</button>`}</td></tr>`).join('')+'</table>';
+        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Modifier / Variantes / Image / Supprimer</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><button onclick="editProduct(${x.id})">Modifier</button> <button onclick="improveDescription(${x.id})">IA Description</button> <button onclick="manageVariants(${x.id})">Table Couleur / Taille / Pointure</button> <button onclick="managePhotos(${x.id})">Photos (1–3)</button><br><input id="galleryImages-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" multiple style="max-width:180px"><button onclick="uploadProductPhotos(${x.id})">Ajouter photos</button><br><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Modifier l'image</button><br>${x.is_active?`<button style="background:#b42318" onclick="deleteProduct(${x.id})">Supprimer</button>`:`<button style="background:#067647" onclick="restoreProduct(${x.id})">Réactiver</button>`}</td></tr>`).join('')+'</table>';
         $('orders').innerHTML='<table><tr><th>Référence</th><th>ID client</th><th>Nom / téléphone</th><th>Adresse</th><th>Produits / variantes</th><th>Total</th><th>Statut</th><th>Action</th></tr>'+o.map(x=>`<tr><td>${esc(x.order_code)}</td><td>${esc(x.client_code||'-')}</td><td>${esc(x.customer_name||'-')}<br>${esc(x.phone||'-')}</td><td>${esc(x.delivery_address||'-')}</td><td>${(x.items||[]).map(i=>`${esc(i.product_name)} ×${i.quantity} ${Object.entries(i.attributes||{}).map(([k,v])=>esc(k)+': '+esc(v)).join(', ')}`).join('<br>')}</td><td>${x.total} Ar</td><td>${x.status}</td><td>${x.status==='pending_payment'?`<button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>`:''}</td></tr>`).join('')+'</table>';
         $('smsInbox').innerHTML='<table><tr><th>Date</th><th>Sender</th><th>SMS</th><th>Statut</th><th>Action</th></tr>'+s.map(x=>`<tr><td>${esc(x.received_at)}</td><td>${esc(x.sender)}</td><td>${esc(x.message_text)}</td><td>${esc(x.review_status)}</td><td>${x.review_status==='new'?`<button onclick="linkSms(${x.id})">Associer à une commande</button>`:''}</td></tr>`).join('')+'</table>';
         $('rates').innerHTML='<table><tr><th>Faritra</th><th>Frais</th><th>Action</th></tr>'+rates.map(x=>`<tr><td>${esc(x.area)}</td><td>${x.fee} Ar</td><td>${x.is_active?`<button onclick="deleteRate(${x.id})">Désactiver</button>`:'Inactif'}</td></tr>`).join('')+'</table>';
@@ -107,18 +109,52 @@
       }catch(e){$('status').textContent=e.message}
     }
     async function setupMessengerMenu(){try{const d=await api('/api/messenger/setup-menu',{method:'POST',body:'{}'});alert(d.note)}catch(e){alert(e.message)}}
+    let editingVariantProductId=null;
+    function variantRow(values={}){
+      const tr=document.createElement('tr');
+      const color=values.Couleur||values.Color||values.Colour||'';
+      const size=values.Taille||values.Size||'';
+      const shoe=values.Pointure||values['Shoe size']||'';
+      tr.innerHTML=`<td><input class="v-color" placeholder="Noir, Blanc, Rouge…" value="${esc(color)}"></td><td><input class="v-size" placeholder="S, M, L, XL…" value="${esc(size)}"></td><td><input class="v-shoe" placeholder="38, 39, 40…" value="${esc(shoe)}"></td><td><input class="v-stock" type="number" min="0" step="1" value="${Number(values.__stock??1)}"></td><td><button type="button" onclick="this.closest('tr').remove()">Supprimer</button></td>`;
+      const known=['Couleur','Color','Colour','Taille','Size','Pointure','Shoe size','__stock'];const extra={};Object.entries(values).forEach(([k,v])=>{if(!known.includes(k))extra[k]=v});tr.dataset.extra=JSON.stringify(extra);
+      $('variantTable').querySelector('tbody').appendChild(tr);
+    }
+    function addVariantRow(){variantRow({__stock:1})}
+    function closeVariantEditor(){$('variantModal').style.display='none';editingVariantProductId=null}
     async function manageVariants(id){
       try{
+        editingVariantProductId=id;
         const current=await api('/api/products/'+id+'/variants');
-        const rows=current.map(v=>({attributes:v.attributes||v.attributes_json,stock:Number(v.stock)}));
-        const example=JSON.stringify(rows,null,2);
-        const raw=prompt('Variantes disponibles (JSON). Ataovy combinaison iray isaky ny stock. Exemple: [{\"attributes\":{\"Couleur\":\"Noir\",\"Taille\":\"M\"},\"stock\":5}]. Apetraka [] raha tianao hofoanana ny safidy rehetra (tsy hisy stock azo vidiana):',example);
-        if(raw===null)return;
-        const variants=JSON.parse(raw);
-        await api('/api/products/'+id+'/variants',{method:'PUT',body:JSON.stringify({variants})});
-        alert('Variantes sy stock voatahiry. Ny safidy lany stock dia tsy hiseho amin’ny client.');await loadAll();
+        const body=$('variantTable').querySelector('tbody');body.innerHTML='';
+        current.forEach(v=>variantRow({...v.attributes,__stock:Number(v.stock)}));
+        if(!current.length)addVariantRow();
+        $('variantTitle').textContent='Variantes — Produit #'+id;
+        $('variantStatus').textContent='';$('variantModal').style.display='block';
       }catch(e){alert('Erreur variantes: '+e.message)}
     }
+    async function saveVariantTable(){
+      if(!editingVariantProductId)return;
+      try{
+        const variants=[...$('variantTable').querySelectorAll('tbody tr')].map(tr=>{
+          const attributes=JSON.parse(tr.dataset.extra||'{}');const color=tr.querySelector('.v-color').value.trim(),size=tr.querySelector('.v-size').value.trim(),shoe=tr.querySelector('.v-shoe').value.trim();
+          if(color)attributes.Couleur=color;if(size)attributes.Taille=size;if(shoe)attributes.Pointure=shoe;
+          return {attributes,stock:Number(tr.querySelector('.v-stock').value)};
+        }).filter(v=>Object.keys(v.attributes).length);
+        if(!variants.length)throw Error('Ampidiro farafahakeliny combinaison iray.');
+        if(variants.some(v=>!Number.isInteger(v.stock)||v.stock<0))throw Error('Stock tsy mety.');
+        await api('/api/products/'+editingVariantProductId+'/variants',{method:'PUT',body:JSON.stringify({variants})});
+        $('variantStatus').textContent='Voatahiry.';alert('Variantes sy stock voatahiry. Ny safidy lany stock dia tsy hiseho amin’ny client.');closeVariantEditor();await loadAll();
+      }catch(e){alert('Erreur sauvegarde variantes: '+e.message)}
+    }
+    async function managePhotos(id){
+      try{const photos=await api('/api/products/'+id+'/photos');$('photoTitle').textContent='Photos produit #'+id+' ('+photos.length+'/3)';$('photoTable').innerHTML=photos.length?'<table><tr><th>Photo</th><th>Lien</th><th>Action</th></tr>'+photos.map((x,i)=>`<tr><td><img src="${esc(x.image_url)}" alt="Photo ${i+1}" style="width:100px;height:100px;object-fit:contain;background:#f5f5f5"></td><td><a href="${esc(x.image_url)}" target="_blank" rel="noopener">Ouvrir photo ${i+1}</a></td><td><button onclick="deleteProductPhoto(${id},${x.id})">Supprimer</button></td></tr>`).join('')+'</table>':'Tsy mbola misy galerie. Ampidiro sary amin’ny champ Photos eo amin’ny produit.';$('photoModal').style.display='block'}catch(e){alert(e.message)}
+    }
+    async function uploadProductPhotos(id){
+      const input=$('galleryImages-'+id),files=[...(input?.files||[])];if(!files.length)return alert('Misafidiana sary 1 hatramin’ny 3.');
+      if(files.length>3)return alert('Sary 3 farafahabetsany isaky ny upload.');
+      try{const fd=new FormData();files.forEach(file=>fd.append('images',file));const r=await fetch('/api/products/'+id+'/photos',{method:'POST',headers:{'x-admin-token':$('token').value},body:fd});const raw=await r.text();let d={};try{d=raw?JSON.parse(raw):{}}catch{throw Error('Réponse non JSON HTTP '+r.status+': '+raw.slice(0,120))}if(!r.ok)throw Error(d.error||'Upload failed');input.value='';alert('Sary tena izy voatahiry.');await loadAll();await managePhotos(id)}catch(e){alert(e.message)}
+    }
+    async function deleteProductPhoto(id,photoId){if(!confirm('Hamafa ity sary ity ve?'))return;try{await api('/api/products/'+id+'/photos/'+photoId,{method:'DELETE'});await managePhotos(id);await loadAll()}catch(e){alert(e.message)}}
     async function saveRate(){try{await api('/api/delivery-rates',{method:'POST',body:JSON.stringify({area:$('rateArea').value,fee:Number($('rateFee').value)})});$('rateArea').value='';$('rateFee').value='';await loadAll()}catch(e){alert(e.message)}}
     async function deleteRate(id){if(!confirm('Désactiver ce tarif?'))return;try{await api('/api/delivery-rates/'+id,{method:'DELETE'});await loadAll()}catch(e){alert(e.message)}}
     async function replyAdmin(psid){const message=prompt('Hafatra alefa amin’ny client');if(!message)return;try{await api('/api/admin/reply/'+encodeURIComponent(psid),{method:'POST',body:JSON.stringify({message})});await loadAll()}catch(e){alert(e.message)}}
