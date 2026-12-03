@@ -32,7 +32,9 @@ async function getVariantSelection(productId, chosen = {}) {
   const variants = await getProductVariants(productId);
   if (!configured.length) return { hasVariants: false, variants: [], nextKey: null, options: [], complete: false };
   if (!variants.length) return { hasVariants: true, variants: [], nextKey: null, options: [], complete: false, soldOut: true };
-  const keys = [...new Set(variants.flatMap(v => Object.keys(v.attributes || {})))];
+  const allKeys = [...new Set(variants.flatMap(v => Object.keys(v.attributes || {})))];
+  const priority = ['Couleur', 'Color', 'Colour', 'Taille', 'Size', 'Pointure', 'Shoe size'];
+  const keys = allKeys.sort((a, b) => { const ai = priority.findIndex(x => x.toLowerCase() === a.toLowerCase()); const bi = priority.findIndex(x => x.toLowerCase() === b.toLowerCase()); return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi) || a.localeCompare(b); });
   for (const key of keys) {
     if (chosen[key]) continue;
     const options = [...new Set(variants.filter(v => Object.entries(chosen).every(([k, val]) => v.attributes[k] === val)).map(v => v.attributes[key]).filter(Boolean))];
