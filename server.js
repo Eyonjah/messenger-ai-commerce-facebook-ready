@@ -4,12 +4,15 @@ const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
 const { query } = require("./db");
+
 const {
   answerWithGemini,
-  generateContentWithRetry,
+  generateContentWithFallback,
   isTemporaryGeminiError
 } = require("./gemini");
+
 const { sendText } = require("./messenger");
+
 const {
   listProducts,
   addToCart,
@@ -17,7 +20,9 @@ const {
   createPendingOrder,
   markOrderPaid
 } = require("./commerce");
+
 const multer = require("multer");
+
 const {
   cloudReady,
   uploadBuffer,
@@ -191,7 +196,7 @@ async function handleMessage(psid, text) {
   }
 
   // ===================================================
-  // GEMINI AI + AUTOMATIC FALLBACK
+  // GEMINI + GROQ AUTOMATIC FALLBACK
   // ===================================================
 
   const productRows = await listProducts();
@@ -202,19 +207,17 @@ async function handleMessage(psid, text) {
       products: productRows
     });
 
-    return reply || "Miala tsiny fa tsy nahazo valiny aho. Azafady, avereno indray ny hafatrao.";
+    return reply ||
+      "Miala tsiny fa tsy nahazo valiny aho. Azafady, avereno indray ny hafatrao.";
 
   } catch (error) {
-    console.error("[MESSENGER AI] Gemini failed after retries:", {
+    console.error("[MESSENGER AI] Gemini/Groq failed:", {
       status: error.status || error.code || null,
+      provider: error.provider || null,
       message: error.message
     });
 
-    if (isTemporaryGeminiError(error)) {
-      return "Miala tsiny indrindra fa be fangatahana ny assistant automatique amin'izao fotoana izao. Azafady, andramo indray afaka kelikely. Raha mila fanampiana avy amin'ny mpitantana ianao dia manorata hoe ADMIN.";
-    }
-
-    return "Miala tsiny fa misy olana ara-teknika ny assistant automatique amin'izao. Azafady, andramo indray afaka kelikely na manorata hoe ADMIN raha mila fanampiana.";
+    return "Miala tsiny indrindra fa tsy afaka mamaly ny assistant automatique amin'izao fotoana izao. Azafady, andramo indray afaka kelikely. Raha mila fanampiana avy amin'ny mpitantana ianao dia manorata hoe ADMIN.";
   }
 }
 
@@ -410,7 +413,7 @@ app.delete("/api/groups/:id", adminOnly, async (req, res) => {
 });
 
 // =====================================================
-// AI CAMPAIGN GENERATION
+// AI CAMPAIGN GENERATION — GEMINI + GROQ
 // =====================================================
 
 app.post("/api/campaigns/generate", adminOnly, async (req, res) => {
@@ -433,21 +436,27 @@ app.post("/api/campaigns/generate", adminOnly, async (req, res) => {
     }
 
     const product = rows[0];
-    const { GoogleGenAI } = require("@google/genai");
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (
+      !process.env.GEMINI_API_KEY &&
+      !process.env.GROQ_API_KEY
+    ) {
       return res.status(503).json({
-        error: "GEMINI_API_KEY tsy voa-configurer."
+        error: "Tsy mbola misy AI API key voa-configurer."
       });
     }
 
-    const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY
-    });
+    const { GoogleGenAI } = require("@google/genai");
 
-    const prompt = `Manorata publicité Facebook amin'ny ${language}, ton ${tone}. Produit: ${product.name}. Description: ${product.description || "tsy misy"}. Prix exact: ${Number(product.price_display).toLocaleString("fr-FR")} Ar. Stock: ${product.stock}. Mamoròna titre fohy, texte mazava misy appel à l'action, ary hashtags. Aza mamorona remise, livraison gratuite, garantie na tolotra tsy voalaza. Asehoy mazava ny prix. Valio JSON: {"title":"...","copy":"...","hashtags":"..."}.`;
+    const ai = process.env.GEMINI_API_KEY
+      ? new GoogleGenAI({
+          apiKey: process.env.GEMINI_API_KEY
+        })
+      : null;
 
-    const result = await generateContentWithRetry(ai, {
+    const prompt = `Manorata publicité Facebook amin'ny ${language}, ton ${tone}. Produit: ${product.name}. Description: ${product.description || "tsy misy"}. Prix exact: ${Number(product.price_display).toLocaleString("fr-FR")} Ar. Stock: ${product.stock}. Mamoròna titre fohy, texte mazava misy appel à l'action, ary hashtags. Aza mamorona remise, livraison gratuite, garantie na tolotra tsy voalaza. Asehoy mazava ny prix. Valio JSON madio tsy misy markdown na commentaire, amin'ity endrika ity: {"title":"...","copy":"...","hashtags":"..."}.`;
+
+    const result = await generateContentWithFallback(ai, {
       model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       contents: prompt
     });
@@ -456,19 +465,32 @@ app.post("/api/campaigns/generate", adminOnly, async (req, res) => {
 
     raw = raw
       .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
       .replace(/```\s*$/, "")
       .trim();
 
     const data = JSON.parse(raw);
 
-    res.json(data);
+    if (!data.title || !data.copy) {
+      throw new Error("AI response JSON missing title or copy.");
+    }
+
+    res.json({
+      title: String(data.title),
+      copy: String(data.copy),
+      hashtags: String(data.hashtags || "")
+    });
 
   } catch (e) {
-    console.error("Campaign generation:", e);
+    console.error("Campaign generation:", {
+      status: e.status || e.code || null,
+      provider: e.provider || null,
+      message: e.message
+    });
 
     if (isTemporaryGeminiError(e)) {
       return res.status(503).json({
-        error: "Mbola be fangatahana ny Gemini amin'izao. Efa naverina ho azy in-3 ny fangatahana; andramo indray afaka kelikely."
+        error: "Tsy afaka namaly ny Gemini sy Groq amin'izao. Andramo indray afaka kelikely."
       });
     }
 
@@ -712,6 +734,7 @@ app.get("/health", async (req, res) => {
       ok: true,
       database: "connected",
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      groqConfigured: Boolean(process.env.GROQ_API_KEY),
       messengerConfigured: Boolean(process.env.PAGE_ACCESS_TOKEN)
     });
 
