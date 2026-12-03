@@ -366,6 +366,63 @@ app.get("/webhook", (req, res) => {
   return res.sendStatus(403);
 });
 
+
+async function graphCommentAction(path, body) {
+  if (!process.env.PAGE_ACCESS_TOKEN) throw new Error("PAGE_ACCESS_TOKEN tsy voapetraka.");
+  const version = process.env.META_GRAPH_VERSION || "v27.0";
+  const params = new URLSearchParams({ access_token: process.env.PAGE_ACCESS_TOKEN });
+  const response = await fetch(`https://graph.facebook.com/${version}/${path}?${params}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Meta comment API: ${JSON.stringify(data)}`);
+  return data;
+}
+async function handlePageComment(change) {
+  const value = change?.value || {};
+  if (value.item !== "comment" || value.verb !== "add") return;
+  const commentId = String(value.comment_id || value.id || "");
+  const message = String(value.message || "").trim();
+  const fromId = String(value.from?.id || "");
+  if (!commentId || !message || (process.env.META_PAGE_ID && fromId === String(process.env.META_PAGE_ID))) return;
+  if (String(process.env.AUTO_COMMENT_REPLY_ENABLED || "").toLowerCase() !== "true") {
+    console.log("[PAGE COMMENT] received; auto reply disabled. Enable AUTO_COMMENT_REPLY_ENABLED=true after Meta permissions are ready.");
+    return;
+  }
+  const claim = await query("INSERT IGNORE INTO page_comment_auto_replies (comment_id,post_id,comment_text,status) VALUES (?,?,?,'processing')",
+    [commentId, value.post_id || null, message]);
+  if (!claim.affectedRows) return;
+  try {
+    const products = await listProducts();
+    const instructions = process.env.AUTO_COMMENT_INSTRUCTIONS ||
+      "Valio amin'ny fomba sariaka sy fohy amin'ny teny nampiasain'ny mpaneho hevitra. Aza mamorona vidiny, stock, garantie, livraison na toetra tsy ao amin'ny lisitry ny vokatra. Raha mangataka MP/inbox/prive ilay olona dia mode=private. Raha fanontaniana tsotra dia mode=public. Raha spam, insult, na tsy misy ifandraisany dia mode=skip.";
+    const prompt = `Ianao no mpitantana ny commentaires Facebook an'ny pejy fivarotana. Valio amin'ny fomba marina sy fohy. Toromarika fanampiny: ${instructions}
+Commentaire: ${message}
+Vokatra sy vidiny tena misy: ${products.map(p => `${p.name}: ${p.price_display} Ar; stock ${p.available_stock ?? p.stock}`).join("\\n")}
+Valio JSON tokana tsy misy markdown: {"mode":"public|private|skip","reply":"valiny fohy"}. Raha mangataka MP, message privé, inbox na miresaka amin'ny admin ilay olona dia mode private. Raha tsy azo valiana tsy misy vinavina dia mode skip.`;
+    const raw = await generateTextWithFallback(prompt);
+    const cleaned = String(raw || "").replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("AI tsy namerina JSON valid.");
+    const decision = JSON.parse(match[0]);
+    const mode = ["public","private","skip"].includes(decision.mode) ? decision.mode : "skip";
+    const reply = String(decision.reply || "").trim().slice(0, 900);
+    if (mode === "skip" || !reply) {
+      await query("UPDATE page_comment_auto_replies SET reply_mode='skip',status='skipped' WHERE comment_id=?", [commentId]);
+      return;
+    }
+    if (mode === "private") {
+      await graphCommentAction(`${encodeURIComponent(commentId)}/private_replies`, { message: reply });
+    } else {
+      await graphCommentAction(`${encodeURIComponent(commentId)}/comments`, { message: reply });
+    }
+    await query("UPDATE page_comment_auto_replies SET reply_mode=?,reply_text=?,status='sent' WHERE comment_id=?", [mode, reply, commentId]);
+  } catch (error) {
+    await query("UPDATE page_comment_auto_replies SET status='error',error_text=? WHERE comment_id=?", [String(error.message || error).slice(0, 1000), commentId]);
+    console.error("[PAGE COMMENT AUTO REPLY ERROR]", { commentId, error: error.message });
+  }
+}
+
 app.post("/webhook", async (req, res) => {
   // Validate Meta's SHA-256 signature before trusting webhook events.
   if (!verifyMetaSignature(req)) return res.sendStatus(401);
@@ -373,6 +430,12 @@ app.post("/webhook", async (req, res) => {
   res.sendStatus(200);
   try {
     for (const entry of (req.body.entry || [])) {
+      for (const change of (entry.changes || [])) {
+        if (change.field === "feed") {
+          try { await handlePageComment(change); }
+          catch (commentError) { console.error("[PAGE COMMENT WEBHOOK ERROR]", commentError.message); }
+        }
+      }
       for (const event of (entry.messaging || [])) {
         const psid = event.sender && event.sender.id;
         if (!psid || (event.message && event.message.is_echo) || (!event.message && !event.postback)) continue;
@@ -710,6 +773,18 @@ async function ensureDatabaseCompatibility() {
     SELECT p.id,p.image_url,1 FROM products p
     WHERE p.image_url IS NOT NULL AND p.image_url<>''
       AND NOT EXISTS (SELECT 1 FROM product_photos ph WHERE ph.product_id=p.id)`);
+  await query(`CREATE TABLE IF NOT EXISTS page_comment_auto_replies (
+    comment_id VARCHAR(120) PRIMARY KEY,
+    post_id VARCHAR(120) NULL,
+    comment_text TEXT NULL,
+    reply_mode VARCHAR(20) NULL,
+    reply_text TEXT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'processing',
+    error_text TEXT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_comment_reply_status (status,created_at)
+  )`);
   console.log("[DB MIGRATION] Compatibility checks complete.");
 }
 
