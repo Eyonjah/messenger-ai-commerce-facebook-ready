@@ -1,89 +1,54 @@
-
-async function sendMessage(psid, message) {
-  if (!process.env.PAGE_ACCESS_TOKEN) {
-    console.log(`[MESSENGER TEST -> ${psid}]`, JSON.stringify(message));
-    return { testMode: true };
-  }
-
-  const version = process.env.META_GRAPH_VERSION || "v23.0";
-  const url = `https://graph.facebook.com/${version}/me/messages?access_token=${encodeURIComponent(process.env.PAGE_ACCESS_TOKEN)}`;
-
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      recipient: { id: psid },
-      messaging_type: "RESPONSE",
-      message
-    })
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(`Meta send failed: ${JSON.stringify(data)}`);
-  }
-
+async function graphPost(path, body) {
+  if (!process.env.PAGE_ACCESS_TOKEN) throw new Error('PAGE_ACCESS_TOKEN is not configured.');
+  const version = process.env.META_GRAPH_VERSION || 'v27.0';
+  const url = `https://graph.facebook.com/${version}/${path}?access_token=${encodeURIComponent(process.env.PAGE_ACCESS_TOKEN)}`;
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Meta API failed: ${JSON.stringify(data)}`);
   return data;
 }
-
-async function sendText(psid, text) {
-  return sendMessage(psid, {
-    text: String(text).slice(0, 2000)
-  });
+async function sendMessage(psid, message) {
+  if (!process.env.PAGE_ACCESS_TOKEN) { console.log(`[MESSENGER TEST -> ${psid}]`, JSON.stringify(message)); return { testMode: true }; }
+  const version = process.env.META_GRAPH_VERSION || 'v27.0';
+  const url = `https://graph.facebook.com/${version}/me/messages?access_token=${encodeURIComponent(process.env.PAGE_ACCESS_TOKEN)}`;
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recipient: { id: psid }, messaging_type: 'RESPONSE', message }) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Meta send failed: ${JSON.stringify(data)}`);
+  return data;
 }
-
-// Mandefa bokotra postback ao amin'ny Messenger
+async function sendText(psid, text) { return sendMessage(psid, { text: String(text).slice(0, 2000) }); }
 async function sendButtonTemplate(psid, text, buttons = []) {
-  const safeButtons = buttons.slice(0, 3).map(button => ({
-    type: "postback",
-    title: String(button.title).slice(0, 20),
-    payload: String(button.payload)
-  }));
-
-  return sendMessage(psid, {
-    attachment: {
-      type: "template",
-      payload: {
-        template_type: "button",
-        text: String(text).slice(0, 640),
-        buttons: safeButtons
-      }
-    }
+  const safeButtons = buttons.slice(0, 3).map(button => ({ type: 'postback', title: String(button.title).slice(0, 20), payload: String(button.payload).slice(0, 1000) }));
+  return sendMessage(psid, { attachment: { type: 'template', payload: { template_type: 'button', text: String(text).slice(0, 640), buttons: safeButtons } } });
+}
+async function sendQuickReplies(psid, text, replies = []) {
+  const quick_replies = replies.slice(0, 13).map(item => ({ content_type: 'text', title: String(item.title).slice(0, 20), payload: String(item.payload).slice(0, 1000) }));
+  return sendMessage(psid, { text: String(text).slice(0, 2000), quick_replies });
+}
+async function sendGenericTemplate(psid, elements = []) {
+  const safe = elements.slice(0, 10).map(element => {
+    const buttons = (element.buttons || []).slice(0, 3).map(button => button.type === 'web_url'
+      ? { type: 'web_url', title: String(button.title).slice(0, 20), url: button.url }
+      : { type: 'postback', title: String(button.title).slice(0, 20), payload: String(button.payload).slice(0, 1000) });
+    return { title: String(element.title || 'Produit').slice(0, 80), ...(element.subtitle ? { subtitle: String(element.subtitle).slice(0, 80) } : {}), ...(element.image_url ? { image_url: element.image_url } : {}), buttons };
   });
+  return sendMessage(psid, { attachment: { type: 'template', payload: { template_type: 'generic', elements: safe } } });
 }
-
-// Bokotra hangataka admin humain
-async function sendHumanHandoverButton(psid) {
-  return sendButtonTemplate(
-    psid,
-    "Tianao ve ny hiresaka amin'ny mpikarakara anay?",
-    [
-      {
-        title: "Hiresaka amin'ny admin",
-        payload: "HUMAN_HANDOVER"
-      }
-    ]
-  );
+async function sendHumanHandoverButton(psid) { return sendButtonTemplate(psid, 'Tianao ve ny hiresaka amin’ny mpikarakara anay?', [{ title: 'Hiresaka amin’ny admin', payload: 'HUMAN_HANDOVER' }]); }
+async function sendReturnToBotButton(psid) { return sendButtonTemplate(psid, 'Afaka manohy mampiasa ny Bot Assistance ianao.', [{ title: 'Hiverina amin’ny bot', payload: 'BOT_RESUME' }]); }
+async function setupMessengerProfile() {
+  const payload = {
+    get_started: { payload: 'GET_STARTED' },
+    greeting: [{ locale: 'default', text: 'Tongasoa! Safidio ny menu eto ambany raha hijery entana na hanao commande.' }],
+    persistent_menu: [{ locale: 'default', composer_input_disabled: false, call_to_actions: [
+      { type: 'postback', title: 'Mitady produit', payload: 'SEARCH_PRODUCT' },
+      { type: 'postback', title: 'Catalogue', payload: 'CATALOGUE' },
+      { type: 'postback', title: 'Panier', payload: 'CART' },
+      { type: 'postback', title: 'Commander', payload: 'CHECKOUT' },
+      { type: 'postback', title: 'Frais livraison', payload: 'DELIVERY_FEES' },
+      { type: 'postback', title: 'Hiresaka amin’ny admin', payload: 'HUMAN_HANDOVER' }
+    ] }]
+  };
+  return graphPost('me/messenger_profile', payload);
 }
-
-// Bokotra hiverina amin'ny Bot Assistance
-async function sendReturnToBotButton(psid) {
-  return sendButtonTemplate(
-    psid,
-    "Afaka manohy mampiasa ny Bot Assistance ianao.",
-    [
-      {
-        title: "Hiverina amin'ny bot",
-        payload: "BOT_RESUME"
-      }
-    ]
-  );
-}
-
-module.exports = {
-  sendText,
-  sendButtonTemplate,
-  sendHumanHandoverButton,
-  sendReturnToBotButton
-};
+module.exports = { sendMessage, sendText, sendButtonTemplate, sendQuickReplies, sendGenericTemplate, sendHumanHandoverButton, sendReturnToBotButton, setupMessengerProfile };
