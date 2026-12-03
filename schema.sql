@@ -143,3 +143,18 @@ CREATE TABLE IF NOT EXISTS product_photos (
   INDEX idx_product_photos (product_id,sort_order),
   CONSTRAINT fk_product_photos_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
+
+
+-- Idempotency and audit log for automatic replies to Page comments.
+CREATE TABLE IF NOT EXISTS page_comment_auto_replies (
+  comment_id VARCHAR(120) PRIMARY KEY,
+  post_id VARCHAR(120) NULL,
+  comment_text TEXT NULL,
+  reply_mode VARCHAR(20) NULL,
+  reply_text TEXT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'processing',
+  error_text TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_comment_reply_status (status,created_at)
+);
