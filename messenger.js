@@ -17,6 +17,10 @@ async function sendMessage(psid, message) {
   return data;
 }
 async function sendText(psid, text) { return sendMessage(psid, { text: String(text).slice(0, 2000) }); }
+async function sendImage(psid, imageUrl) {
+  if (!/^https:\/\//i.test(String(imageUrl || ''))) throw new Error('Invalid product image URL.');
+  return sendMessage(psid, { attachment: { type: 'image', payload: { url: imageUrl, is_reusable: true } } });
+}
 async function sendButtonTemplate(psid, text, buttons = []) {
   const safeButtons = buttons.slice(0, 3).map(button => ({ type: 'postback', title: String(button.title).slice(0, 20), payload: String(button.payload).slice(0, 1000) }));
   return sendMessage(psid, { attachment: { type: 'template', payload: { template_type: 'button', text: String(text).slice(0, 640), buttons: safeButtons } } });
@@ -53,4 +57,4 @@ async function setupMessengerProfile() {
   };
   return graphPost('me/messenger_profile', payload);
 }
-module.exports = { sendMessage, sendText, sendButtonTemplate, sendQuickReplies, sendGenericTemplate, sendHumanHandoverButton, sendReturnToBotButton, setupMessengerProfile };
+module.exports = { sendMessage, sendText, sendImage, sendButtonTemplate, sendQuickReplies, sendGenericTemplate, sendHumanHandoverButton, sendReturnToBotButton, setupMessengerProfile };
