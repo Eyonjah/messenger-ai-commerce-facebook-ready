@@ -197,42 +197,59 @@ app.delete("/api/auto-ads/:productId", adminOnly, async (req, res) => {
 
 app.post("/api/facebook/import-page-posts", adminOnly, async (req, res) => {
   try {
-    if (!process.env.PAGE_ACCESS_TOKEN) return res.status(503).json({ error: "PAGE_ACCESS_TOKEN tsy napetraka." });
+    if (!process.env.PAGE_ACCESS_TOKEN) return res.status(503).json({ error: "PAGE_ACCESS_TOKEN tsy napetraka ao amin'ny Render." });
     const version = process.env.META_GRAPH_VERSION || "v27.0";
     const pageId = process.env.META_PAGE_ID || "me";
-    const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(pageId)}/feed`);
-    url.searchParams.set("fields", "id,message,created_time,permalink_url,full_picture");
-    url.searchParams.set("limit", "50");
-    url.searchParams.set("access_token", process.env.PAGE_ACCESS_TOKEN);
-    const response = await fetch(url);
-    const data = await response.json();
-    if (!response.ok) return res.status(502).json({ error: data.error?.message || "Tsy afaka namaky ny publication Page. Hamarino pages_read_engagement sy pages_read_user_content." });
+    const fields = "id,message,created_time,permalink_url,full_picture";
+    let nextUrl = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(pageId)}/published_posts`);
+    nextUrl.searchParams.set("fields", fields);
+    nextUrl.searchParams.set("limit", "50");
+    nextUrl.searchParams.set("access_token", process.env.PAGE_ACCESS_TOKEN);
+    const posts = [];
+    // Import recent Page-owned posts; cap pagination to avoid long-running requests.
+    for (let page = 0; page < 5 && nextUrl; page++) {
+      const response = await fetch(nextUrl, { signal: AbortSignal.timeout(30000) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const metaError = data.error || {};
+        const message = metaError.message || `Meta Graph API HTTP ${response.status}`;
+        return res.status(502).json({ error: `Meta Page import: ${message}`, meta_code: metaError.code || null, meta_subcode: metaError.error_subcode || null, hint: "Hamarino ny Page Access Token, META_PAGE_ID, pages_read_engagement ary pages_read_user_content; ataovy azo antoka fa an'ny Page ilay token." });
+      }
+      posts.push(...(data.data || []));
+      nextUrl = data.paging?.next ? new URL(data.paging.next) : null;
+    }
     let imported = 0;
-    for (const post of (data.data || [])) {
+    for (const post of posts) {
       const message = String(post.message || "").trim();
-      if (!message) continue;
-      const prompt = `Esory amin'ity publication Facebook ity ny angona vokatra izay voalaza mazava ihany. Aza mamorona prix, stock, taille, couleur, pointure na caractéristique. Avereno JSON: {"product_name":"","description":"","price_display":null,"attributes":{},"uncertain":[]}. Raha tsy voalaza dia null na string foana. Publication: ${message}`;
+      const imageUrl = post.full_picture || null;
+      if (!message && !imageUrl) continue;
+      const prompt = `Esory amin'ity publication Facebook ity ny angona vokatra izay voalaza mazava ihany. Aza mamorona prix, stock, taille, couleur, pointure na caractéristique. Avereno JSON: {"product_name":"","description":"","price_display":null,"attributes":{},"uncertain":[]}. Raha tsy voalaza dia null na string foana. Publication: ${message || "(image only)"}`;
       let extracted = null;
       try {
         let raw = await generateTextWithFallback(prompt);
         raw = raw.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
-        extracted = JSON.parse(raw);
+        const match = raw.match(/\{[\s\S]*\}/);
+        extracted = JSON.parse(match ? match[0] : raw);
       } catch (aiError) { console.warn("Post text extraction failed:", aiError.message); }
-      if (post.full_picture) {
+      if (imageUrl) {
         try {
-          let visual = await extractProductInfoFromImage(post.full_picture, message);
+          let visual = await extractProductInfoFromImage(imageUrl, message);
           visual = visual.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
-          const visualData = JSON.parse(visual);
+          const match = visual.match(/\{[\s\S]*\}/);
+          const visualData = JSON.parse(match ? match[0] : visual);
           extracted = { ...(extracted || {}), ...visualData, uncertain: [...(extracted?.uncertain || []), ...(visualData.uncertain || [])] };
         } catch (imageError) { console.warn("Post image extraction failed:", imageError.message); }
       }
-      const saved = await query(`INSERT INTO facebook_post_imports (facebook_post_id,post_url,post_message,image_url,ai_extracted_json)
+      await query(`INSERT INTO facebook_post_imports (facebook_post_id,post_url,post_message,image_url,ai_extracted_json)
         VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE post_url=VALUES(post_url),post_message=VALUES(post_message),image_url=VALUES(image_url),ai_extracted_json=COALESCE(VALUES(ai_extracted_json),ai_extracted_json)`,
-        [post.id, post.permalink_url || null, message, post.full_picture || null, extracted ? JSON.stringify(extracted) : null]);
-      if (saved.affectedRows) imported++;
+        [post.id, post.permalink_url || null, message, imageUrl, extracted ? JSON.stringify(extracted) : null]);
+      imported++;
     }
-    res.json({ ok: true, found: (data.data || []).length, imported, note: "Nampidirina ao amin'ny queue hojerena. Tsy mamorona stock na vidiny tsy voamarina ny AI; hamarino alohan'ny hampidirana produit ao amin'ny catalogue." });
-  } catch (e) { console.error("Facebook Page import:", e); res.status(500).json({ error: "Tsy nahomby ny import publication Page." }); }
+    res.json({ ok: true, found: posts.length, imported, note: "Publication Page nampidirina tao amin'ny queue. Tsy namorona stock na prix tsy voamarina ny bot." });
+  } catch (e) {
+    console.error("Facebook Page import:", e);
+    res.status(500).json({ error: `Tsy nahomby ny import publication Page: ${e.message || "erreur serveur"}` });
+  }
 });
 app.get("/api/facebook/imported-posts", adminOnly, async (req, res) => {
   const rows = await query("SELECT * FROM facebook_post_imports WHERE import_status='new' ORDER BY created_at DESC LIMIT 100");
@@ -443,7 +460,7 @@ app.delete("/api/products/:id", adminOnly, async (req, res) => {
 });
 // Product variant management: only combinations with positive stock are offered to customers.
 app.get("/api/products/:id/variants", adminOnly, async (req, res) => {
-  try { res.json(await getProductVariants(req.params.id)); }
+  try { const rows = await query("SELECT id,product_id,attributes_json,stock,is_active FROM product_variants WHERE product_id=? AND is_active=1 ORDER BY id", [req.params.id]); res.json(rows.map(row => ({ ...row, attributes: typeof row.attributes_json === "string" ? JSON.parse(row.attributes_json) : row.attributes_json }))); }
   catch (e) { res.status(500).json({ error: e.message || "Tsy afaka naka variantes." }); }
 });
 app.put("/api/products/:id/variants", adminOnly, async (req, res) => {
@@ -483,12 +500,19 @@ app.post("/api/messenger/setup-menu", adminOnly, async (req, res) => {
 });
 
 app.get("/api/orders", adminOnly, async (req, res) => {
-  const orders = await query("SELECT o.*,c.client_code FROM orders o LEFT JOIN customers c ON c.psid=o.psid ORDER BY o.created_at DESC LIMIT 100");
-  for (const order of orders) {
-    order.items = await query("SELECT product_name,quantity,unit_price,variant_id,variant_attributes FROM order_items WHERE order_id=? ORDER BY id", [order.id]);
-    order.items = order.items.map(item => ({ ...item, attributes: item.variant_attributes ? (typeof item.variant_attributes === "string" ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {} }));
+  try {
+    const customerColumns = await query("SHOW COLUMNS FROM customers");
+    const hasClientCode = customerColumns.some(column => column.Field === "client_code");
+    const orders = await query(`SELECT o.*${hasClientCode ? ",c.client_code" : ",NULL AS client_code"} FROM orders o LEFT JOIN customers c ON c.psid=o.psid ORDER BY o.created_at DESC LIMIT 100`);
+    for (const order of orders) {
+      order.items = await query("SELECT product_name,quantity,unit_price,variant_id,variant_attributes FROM order_items WHERE order_id=? ORDER BY id", [order.id]);
+      order.items = order.items.map(item => ({ ...item, attributes: item.variant_attributes ? (typeof item.variant_attributes === "string" ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {} }));
+    }
+    res.json(orders);
+  } catch (e) {
+    console.error("Admin orders API:", e);
+    res.status(500).json({ error: `Tsy afaka naka commandes: ${e.message || "erreur base de données"}` });
   }
-  res.json(orders);
 });
 app.post("/api/orders/:code/mark-paid", adminOnly, async (req, res) => {
   const result = await markOrderPaid(req.params.code);
@@ -560,13 +584,87 @@ async function publishDailyPageAds() {
   }
 }
 
+async function ensureColumn(table, column, definition) {
+  const rows = await query(`SHOW COLUMNS FROM ${table}`);
+  if (!rows.some(row => row.Field === column)) {
+    await query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    console.log(`[DB MIGRATION] Added ${table}.${column}`);
+  }
+}
+async function ensureDatabaseCompatibility() {
+  // Safe additive checks for databases upgraded from earlier bot versions.
+  for (const [column, definition] of Object.entries({
+    client_code: "VARCHAR(32) NULL", full_name: "VARCHAR(180) NULL", phone: "VARCHAR(40) NULL",
+    delivery_address: "TEXT NULL", preferred_language: "VARCHAR(8) NULL"
+  })) await ensureColumn("customers", column, definition);
+  const customerIndexes = await query("SHOW INDEX FROM customers");
+  if (!customerIndexes.some(index => index.Key_name === "uniq_customer_code")) await query("ALTER TABLE customers ADD UNIQUE KEY uniq_customer_code (client_code)");
+  await query("UPDATE customers SET client_code=CONCAT('CL-',LPAD(id,7,'0')) WHERE client_code IS NULL");
+
+  await query(`CREATE TABLE IF NOT EXISTS product_variants (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, product_id BIGINT UNSIGNED NOT NULL,
+    variant_key VARCHAR(700) NOT NULL, attributes_json JSON NOT NULL, stock INT NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_product_variant (product_id,variant_key), INDEX idx_variant_stock (product_id,is_active,stock),
+    CONSTRAINT fk_variant_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  )`);
+  await ensureColumn("carts", "variant_id", "BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER product_id");
+  const cartIndexes = await query("SHOW INDEX FROM carts");
+  if (cartIndexes.some(index => index.Key_name === "uniq_cart_item")) await query("ALTER TABLE carts DROP INDEX uniq_cart_item");
+  const cartIndexesAfter = await query("SHOW INDEX FROM carts");
+  if (!cartIndexesAfter.some(index => index.Key_name === "uniq_cart_variant")) await query("ALTER TABLE carts ADD UNIQUE KEY uniq_cart_variant (psid,product_id,variant_id)");
+  await ensureColumn("order_items", "variant_id", "BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER product_id");
+  await ensureColumn("order_items", "variant_attributes", "JSON NULL AFTER variant_id");
+  await ensureColumn("conversations", "context_json", "JSON NULL AFTER state");
+  await ensureColumn("conversations", "handover_started_at", "DATETIME NULL AFTER context_json");
+  await ensureColumn("conversations", "admin_last_activity_at", "DATETIME NULL AFTER handover_started_at");
+
+  await query(`CREATE TABLE IF NOT EXISTS product_ad_schedules (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, product_id BIGINT UNSIGNED NOT NULL,
+    is_enabled TINYINT(1) NOT NULL DEFAULT 0, publish_time TIME NOT NULL DEFAULT '09:00:00',
+    last_run_date DATE NULL, last_attempt_date DATE NULL, last_campaign_id BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_product_ad_schedule (product_id),
+    CONSTRAINT fk_ad_schedule_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  )`);
+  await query(`CREATE TABLE IF NOT EXISTS poster_assets (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, product_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(220) NOT NULL, public_id VARCHAR(255) NOT NULL UNIQUE, image_url TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at DATETIME NOT NULL,
+    INDEX idx_poster_expiry (expires_at), INDEX idx_poster_product (product_id),
+    CONSTRAINT fk_poster_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  )`);
+  await query(`CREATE TABLE IF NOT EXISTS facebook_post_imports (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, facebook_post_id VARCHAR(180) NOT NULL,
+    post_url TEXT NULL, post_message TEXT NULL, image_url TEXT NULL, ai_extracted_json JSON NULL,
+    import_status ENUM('new','reviewed','converted','ignored') NOT NULL DEFAULT 'new',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_import_post (facebook_post_id)
+  )`);
+  console.log("[DB MIGRATION] Compatibility checks complete.");
+}
+
+app.use("/api", (req, res) => res.status(404).json({ error: "API endpoint introuvable." }));
+
+// Express 4 does not automatically serialize every asynchronous route failure.
+app.use((error, req, res, next) => {
+  console.error("[HTTP ERROR]", error);
+  if (res.headersSent) return next(error);
+  res.status(error.status || 500).json({ error: error.message || "Erreur serveur." });
+});
+
 const port = Number(process.env.PORT || 3000);
 if (require.main === module) {
-  app.listen(port, () => console.log(`Commerce bot running on http://localhost:${port}`));
-  // Best-effort cleanup every 6 hours; expired posters are also cleaned on poster API calls.
-  cleanupExpiredPosters().catch(e => console.error("Initial poster cleanup:", e.message));
-  setInterval(() => cleanupExpiredPosters().catch(e => console.error("Scheduled poster cleanup:", e.message)), 6 * 60 * 60 * 1000).unref();
-  publishDailyPageAds().catch(e => console.error("Initial daily ad check:", e.message));
-  setInterval(() => publishDailyPageAds().catch(e => console.error("Daily ad scheduler:", e.message)), 60 * 1000).unref();
+  ensureDatabaseCompatibility().catch(error => console.error("[DB MIGRATION] Compatibility check failed:", error.message)).finally(() => {
+    app.listen(port, () => console.log(`Commerce bot running on http://localhost:${port}`));
+    // Start background jobs only after the additive DB compatibility checks have run.
+    cleanupExpiredPosters().catch(e => console.error("Initial poster cleanup:", e.message));
+    setInterval(() => cleanupExpiredPosters().catch(e => console.error("Scheduled poster cleanup:", e.message)), 6 * 60 * 60 * 1000).unref();
+    publishDailyPageAds().catch(e => console.error("Initial daily ad check:", e.message));
+    setInterval(() => publishDailyPageAds().catch(e => console.error("Daily ad scheduler:", e.message)), 60 * 1000).unref();
+  });
 }
 module.exports = app;
