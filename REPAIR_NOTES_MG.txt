@@ -1,14 +1,45 @@
-FANAMBOARANA MESSENGER AI COMMERCE — 03/12/2026
+FANAMARIHANA VAOVAO — 03/12/2026
 
-Fanovana natao:
-1. Gemini Image: ny sary source rehetra avadika JPEG alohan'ny fandefasana; response_format.mime_type dia image/jpeg.
-2. Facebook import: published_posts + pagination hatramin'ny pejy 5; error Meta misy code/subcode sy fanazavana momba ny permissions.
-3. JSON dashboard: tsy manandrana parse HTML ho JSON intsony; /api/orders tsy mampijanona ny Node rehefa tsy hita client_code; API tsy fantatra mamerina JSON 404.
-4. DB compatibility: rehefa manomboka ny serveur dia manampy tsikelikely ireo colonnes/tables additive ilaina amin'ny customers, variants, cart, order_items, conversations, poster, import ary daily ads. Tsy mamafa ny produits/commandes.
-5. Variantes: ny dashboard admin dia afaka mahita koa ireo variantes active manana stock 0; tsy aseho amin'ny client ny safidy tsy misy stock.
-6. Messenger: misy safidy fiteny foana ao amin'ny menu sy WhatsApp 034 46 756 87.
-7. Publicité: voatahiry ny fandaharam-pamoahana Page, ary ajanona rehefa tsy misy stock araka ny logique efa ao amin'ny serveur.
+1. IMAGE GENERATION
+- Raha tsy misy quota Gemini Image na misy rate limit, dia tsy mijanona intsony ny famoronana affiche.
+- Mampiasa ny sary tena izy an'ilay produit ny fallback, miaraka amin'ny design automatique sy prix.
+- Tsy lazaina ho sary IA vaovao ilay fallback; Gemini Image ihany no manao generation rehefa misy quota.
+- Groq no IA lehibe amin'ny texte/vision. Tsy image generator i Groq.
 
-ZAVA-DEHIBE: Tsy nisy test tena izy tamin'ny Facebook Graph API, Gemini Image API, Cloudinary na TiDB an'ny kaontinao satria mila ny credentials sy ny tontolo Render-nao ireo. Ny import dia mbola mitaky Page Access Token sy permissions Meta mety. Ny affiche dia mbola mitaky GEMINI_API_KEY manana fidirana amin'ny modely GEMINI_IMAGE_MODEL sy CLOUDINARY_URL.
+2. VARIANTES
+- Admin mameno tableau: Couleur, Taille, Pointure, Stock.
+- Ligne iray = combinaison iray (oh: Noir / M / stock 5).
+- Ny client dia mahita sary aloha, avy eo couleur, avy eo taille/pointure misy stock amin'ilay couleur.
+- Ny stock dia arahina isaky ny combinaison.
 
-Aorian'ny deploy: jereo ny Render Logs raha misy [DB MIGRATION] Compatibility checks complete. Avy eo dashboard > Midira / Refresh > Apetraho ny menu Messenger. Aza mampiditra .env na token ao amin'ny GitHub.
+3. PHOTOS PRODUIT
+- Table product_photos mitahiry hatramin'ny 3 sary tena izy isaky ny produit.
+- Admin afaka manampy, mijery ary mamafa sary ao amin'ny Dashboard.
+- Rehefa misafidy produit na mikitika Voir photo ny client dia aseho ireo sary alohan'ny fisafidianana variante.
+- Ny sary taloha tao products.image_url dia ampidirina ho sary voalohany amin'ny migration additive.
+
+4. ADMIN HUMAIN
+- Rehefa mandray ny resaka ny admin dia mangina tanteraka ny bot amin'ny hafatra manaraka.
+- Tsy mamerina intsony ny hoe “Efa voaray ny hafatrao” isaky ny mandefa hafatra ny client.
+- Miverina ho azy ny bot rehefa tsy misy activité admin mandritra ny 15 minitra.
+
+5. RETRAIT / PICKUP
+- Toerana aseho: Tanambao Fianarantsoa - Fiangonana katolika
+- Tel: 0344675687
+- Miseho ao amin'ny menu, rehefa misafidy Retrait, ary amin'ny confirmation commande.
+
+6. CONTACT
+- WhatsApp: https://wa.me/261344675687
+- Téléphone: 034 46 756 87
+
+7. BASE DE DONNEES
+- Migration additive: mamorona product_photos raha tsy misy ary mitahiry ireo sary taloha.
+- Tsy mamafa commandes, clients, produits, stock na historique.
+
+TESTS VITA ETO
+- node --check ho an'ny JavaScript rehetra.
+- node --check ho an'ny JavaScript inline ao amin'ny Dashboard.
+- unzip -t ho an'ny ZIP.
+
+TSY NOSEDRAINA MIVANTANA
+- Connexion amin'ny TiDB Cloud, Meta Graph API, Gemini Image quota ary Cloudinary ao amin'ny kaontin'ny mpampiasa.
