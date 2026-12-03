@@ -68,12 +68,12 @@ async function saveProductVariants(productId, variants) {
   } catch (error) { await conn.rollback(); throw error; }
   finally { conn.release(); }
 }
-async function addToCart(psid, productId, quantity, variantId = 0) {
+async function addToCart(psid, productId, quantity, variantId = 0, unitPrice = null) {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) throw new Error('Isa tsy mety.');
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [products] = await conn.execute('SELECT id,name,stock,is_active FROM products WHERE id=? FOR UPDATE', [productId]);
+    const [products] = await conn.execute('SELECT id,name,stock,is_active,price_display,price_minimum FROM products WHERE id=? FOR UPDATE', [productId]);
     if (!products.length || !products[0].is_active) throw new Error('Produit tsy hita na tsy actif.');
     let available = Number(products[0].stock), variantAttrs = null;
     if (Number(variantId) > 0) {
@@ -91,16 +91,19 @@ async function addToCart(psid, productId, quantity, variantId = 0) {
       const remaining = Math.max(0, available - Number(existing[0]?.quantity || 0));
       throw new Error(`Stock total ${available}; efa ao anaty panier ${Number(existing[0]?.quantity || 0)}. Mbola azo ampiana ${remaining} ihany amin'ity variante ity.`);
     }
-    if (existing.length) await conn.execute('UPDATE carts SET quantity=? WHERE id=?', [combined, existing[0].id]);
-    else await conn.execute('INSERT INTO carts (psid,product_id,variant_id,quantity) VALUES (?,?,?,?)', [psid, productId, Number(variantId) || 0, quantity]);
+    const agreedPrice = unitPrice == null ? Number(products[0].price_display) : Number(unitPrice);
+    const minimum = Number(products[0].price_minimum || 0) > 0 ? Math.min(Number(products[0].price_display), Number(products[0].price_minimum)) : Number(products[0].price_display);
+    if (!Number.isFinite(agreedPrice) || agreedPrice < minimum || agreedPrice > Number(products[0].price_display)) throw new Error('Tsy mifanaraka amin’ny vidiny azo ekena ny prix.');
+    if (existing.length) await conn.execute('UPDATE carts SET quantity=?,unit_price=? WHERE id=?', [combined, agreedPrice, existing[0].id]);
+    else await conn.execute('INSERT INTO carts (psid,product_id,variant_id,quantity,unit_price) VALUES (?,?,?,?,?)', [psid, productId, Number(variantId) || 0, quantity, agreedPrice]);
     await conn.commit();
-    return { name: products[0].name, attributes: variantAttrs ? JSON.parse(variantAttrs) : {}, quantity: combined };
+    return { name: products[0].name, attributes: variantAttrs ? JSON.parse(variantAttrs) : {}, quantity: combined, unit_price: agreedPrice };
   } catch (error) { await conn.rollback(); throw error; }
   finally { conn.release(); }
 }
 async function clearCart(psid) { await query('DELETE FROM carts WHERE psid=?', [psid]); return { ok: true }; }
 async function getCart(psid) {
-  const rows = await query(`SELECT c.product_id,c.variant_id,c.quantity,p.name,p.price_display,
+  const rows = await query(`SELECT c.product_id,c.variant_id,c.quantity,c.unit_price,p.name,p.price_display,
     CASE WHEN c.variant_id>0 THEN v.stock ELSE p.stock END AS stock,
     CASE WHEN c.variant_id>0 THEN v.attributes_json ELSE NULL END AS attributes_json
     FROM carts c JOIN products p ON p.id=c.product_id
@@ -111,7 +114,7 @@ async function createPendingOrder(psid, deliveryType, address = '', deliveryFee 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [items] = await conn.execute(`SELECT c.product_id,c.variant_id,c.quantity,p.name,p.price_display,p.stock,
+    const [items] = await conn.execute(`SELECT c.product_id,c.variant_id,c.quantity,c.unit_price,p.name,p.price_display,p.stock,
       v.stock AS variant_stock,v.attributes_json
       FROM carts c JOIN products p ON p.id=c.product_id
       LEFT JOIN product_variants v ON v.id=c.variant_id WHERE c.psid=? FOR UPDATE`, [psid]);
@@ -124,7 +127,7 @@ async function createPendingOrder(psid, deliveryType, address = '', deliveryFee 
       const stock = Number(item.variant_id) > 0 ? Number(item.variant_stock || 0) : Number(item.stock);
       if (stock < item.quantity) throw new Error(`Tsy ampy stock: ${item.name}`);
     }
-    const subtotal = items.reduce((s, x) => s + Number(x.price_display) * x.quantity, 0);
+    const subtotal = items.reduce((s, x) => s + Number(x.unit_price || x.price_display) * x.quantity, 0);
     const fee = deliveryType === 'pickup' ? 0 : Number(deliveryFee || 0);
     if (!Number.isFinite(fee) || fee < 0) throw new Error('Frais livraison tsy mety.');
     const total = subtotal + fee;
@@ -138,7 +141,7 @@ async function createPendingOrder(psid, deliveryType, address = '', deliveryFee 
     for (const item of items) {
       const attrs = item.attributes_json ? (typeof item.attributes_json === 'string' ? item.attributes_json : JSON.stringify(item.attributes_json)) : null;
       await conn.execute(`INSERT INTO order_items (order_id,product_id,product_name,unit_price,quantity,variant_id,variant_attributes)
-        VALUES (?,?,?,?,?,?,?)`, [order.insertId, item.product_id, item.name, item.price_display, item.quantity, item.variant_id || 0, attrs]);
+        VALUES (?,?,?,?,?,?,?)`, [order.insertId, item.product_id, item.name, item.unit_price || item.price_display, item.quantity, item.variant_id || 0, attrs]);
     }
     await conn.execute('DELETE FROM carts WHERE psid=?', [psid]);
     await conn.commit();
