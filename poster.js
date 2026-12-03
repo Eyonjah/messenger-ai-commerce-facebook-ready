@@ -68,8 +68,10 @@ async function makeProductPoster(product, sourceImage) {
 async function generateGeminiImagePoster(product, sourceImage) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY tsy voapetraka. Ilaina ny Gemini Image API mba hamoronana affiche tena IA.');
-  const metadata = await sharp(sourceImage).metadata();
-  const mimeType = metadata.format === 'jpeg' ? 'image/jpeg' : metadata.format === 'webp' ? 'image/webp' : 'image/png';
+  // The Gemini image endpoint currently accepts JPEG response_format only.
+  // Normalize every uploaded/source format to JPEG before sending it.
+  const jpegSource = await sharp(sourceImage).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+  const mimeType = 'image/jpeg';
   const prompt = `Create a premium, photorealistic Facebook product advertisement background using the attached product photo as the exact product reference. Preserve the product's real shape, design, color, logo, material, proportions and all identifying details. Do not invent accessories or change the product. Place it attractively in a modern commercial studio scene with beautiful lighting and a fresh visual style. Leave clear negative space in the lower 22 percent for a text banner. Do not include any words, letters, numbers, logos, watermarks, prices, discounts or fake claims. Portrait 4:5 composition.`;
   const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
     method: 'POST',
@@ -78,9 +80,9 @@ async function generateGeminiImagePoster(product, sourceImage) {
       model: process.env.GEMINI_IMAGE_MODEL || 'gemini-nano-banana-2.1',
       input: [
         { type: 'text', text: prompt },
-        { type: 'image', mime_type: mimeType, data: sourceImage.toString('base64') }
+        { type: 'image', mime_type: mimeType, data: jpegSource.toString('base64') }
       ],
-      response_format: { type: 'image', mime_type: 'image/png', aspect_ratio: '4:5', image_size: '1K' }
+      response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: '4:5', image_size: '1K' }
     }),
     signal: AbortSignal.timeout(120000)
   });
@@ -89,6 +91,7 @@ async function generateGeminiImagePoster(product, sourceImage) {
   const encoded = data.output_image?.data || data.output?.find?.(part => part.type === 'image')?.data;
   if (!encoded) throw new Error('Tsy namerina sary ny Gemini Image API. Hamarino ny GEMINI_IMAGE_MODEL sy ny fidirana API.');
   const generated = Buffer.from(encoded, 'base64');
+  if (!generated.length) throw new Error('Gemini Image API returned an empty image payload.');
   const price = Number(product.price_display);
   const title = xml(String(product.name || 'Produit').slice(0, 54));
   const priceText = xml(`${Number.isFinite(price) ? price.toLocaleString('fr-FR') : '0'} Ar`);
