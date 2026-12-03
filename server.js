@@ -3,7 +3,7 @@ const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
 const { query } = require("./db");
-const { answerWithGemini, generateTextWithFallback } = require("./gemini");
+const { answerWithGemini, generateTextWithFallback, extractProductInfoFromImage } = require("./gemini");
 const { sendText, setupMessengerProfile } = require("./messenger");
 const { handleMessengerEvent } = require("./bot-flow");
 const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid, getProductVariants, saveProductVariants } = require("./commerce");
@@ -150,6 +150,18 @@ app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
   res.json({ ok: true, ...result, note: "Admin-confirmed only. Verify the real transaction in the operator account before using this action." });
 });
 
+// Improve a product description with AI while preserving only verified facts.
+app.post("/api/products/:id/improve-description", adminOnly, async (req, res) => {
+  try {
+    const rows = await query("SELECT id,name,description,price_display,stock FROM products WHERE id=?", [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: "Produit tsy hita." });
+    const p = rows[0];
+    const prompt = `Amboary ho description de vente mazava sy mahasarika amin'ny teny ${req.body.language || "Malagasy"}. Aza mamorona caractéristiques, matière, garantie, remise, livraison gratuite na zavatra tsy voasoratra. Raha tsy fantatra dia aza asiana. Produit: ${p.name}. Description efa misy: ${p.description || "Tsy misy"}. Prix: ${p.price_display} Ar. Avereno ny description fotsiny.`;
+    const description = await generateTextWithFallback(prompt);
+    res.json({ ok: true, description: String(description || "").trim() });
+  } catch (e) { console.error("Improve product description:", e); res.status(502).json({ error: "Tsy nahomby ny fanatsarana description AI." }); }
+});
+
 // Facebook group management and AI-assisted ad campaign drafting.
 app.get("/api/groups", adminOnly, async (req, res) => {
   res.json(await query("SELECT * FROM facebook_groups ORDER BY name"));
@@ -164,6 +176,87 @@ app.delete("/api/groups/:id", adminOnly, async (req, res) => {
   await query("DELETE FROM facebook_groups WHERE id=?", [req.params.id]);
   res.json({ ok: true });
 });
+app.get("/api/auto-ads", adminOnly, async (req, res) => {
+  res.json(await query(`SELECT s.*,p.name AS product_name,p.stock,p.is_active FROM product_ad_schedules s JOIN products p ON p.id=s.product_id ORDER BY p.name`));
+});
+app.post("/api/auto-ads", adminOnly, async (req, res) => {
+  const productId = Number(req.body?.productId);
+  const publishTime = String(req.body?.publish_time || "09:00");
+  const enabled = req.body?.is_enabled ? 1 : 0;
+  if (!productId || !/^([01]\d|2[0-3]):[0-5]\d$/.test(publishTime)) return res.status(400).json({ error: "Produit sy oraire HH:MM ilaina." });
+  const products = await query("SELECT id FROM products WHERE id=? AND is_active=1", [productId]);
+  if (!products.length) return res.status(404).json({ error: "Produit tsy hita na tsy actif." });
+  await query(`INSERT INTO product_ad_schedules (product_id,is_enabled,publish_time) VALUES (?,?,?)
+    ON DUPLICATE KEY UPDATE is_enabled=VALUES(is_enabled),publish_time=VALUES(publish_time)`, [productId, enabled, `${publishTime}:00`]);
+  res.json({ ok: true, note: "Fandaharam-pamoahana Page voatahiry. Ny publication Groupe dia mbola atao manuel amin'ny alalan'ny queue satria tsy misy Groups API ofisialy." });
+});
+app.delete("/api/auto-ads/:productId", adminOnly, async (req, res) => {
+  await query("UPDATE product_ad_schedules SET is_enabled=0 WHERE product_id=?", [req.params.productId]);
+  res.json({ ok: true });
+});
+
+app.post("/api/facebook/import-page-posts", adminOnly, async (req, res) => {
+  try {
+    if (!process.env.PAGE_ACCESS_TOKEN) return res.status(503).json({ error: "PAGE_ACCESS_TOKEN tsy napetraka." });
+    const version = process.env.META_GRAPH_VERSION || "v27.0";
+    const pageId = process.env.META_PAGE_ID || "me";
+    const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(pageId)}/feed`);
+    url.searchParams.set("fields", "id,message,created_time,permalink_url,full_picture");
+    url.searchParams.set("limit", "50");
+    url.searchParams.set("access_token", process.env.PAGE_ACCESS_TOKEN);
+    const response = await fetch(url);
+    const data = await response.json();
+    if (!response.ok) return res.status(502).json({ error: data.error?.message || "Tsy afaka namaky ny publication Page. Hamarino pages_read_engagement sy pages_read_user_content." });
+    let imported = 0;
+    for (const post of (data.data || [])) {
+      const message = String(post.message || "").trim();
+      if (!message) continue;
+      const prompt = `Esory amin'ity publication Facebook ity ny angona vokatra izay voalaza mazava ihany. Aza mamorona prix, stock, taille, couleur, pointure na caractéristique. Avereno JSON: {"product_name":"","description":"","price_display":null,"attributes":{},"uncertain":[]}. Raha tsy voalaza dia null na string foana. Publication: ${message}`;
+      let extracted = null;
+      try {
+        let raw = await generateTextWithFallback(prompt);
+        raw = raw.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+        extracted = JSON.parse(raw);
+      } catch (aiError) { console.warn("Post text extraction failed:", aiError.message); }
+      if (post.full_picture) {
+        try {
+          let visual = await extractProductInfoFromImage(post.full_picture, message);
+          visual = visual.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+          const visualData = JSON.parse(visual);
+          extracted = { ...(extracted || {}), ...visualData, uncertain: [...(extracted?.uncertain || []), ...(visualData.uncertain || [])] };
+        } catch (imageError) { console.warn("Post image extraction failed:", imageError.message); }
+      }
+      const saved = await query(`INSERT INTO facebook_post_imports (facebook_post_id,post_url,post_message,image_url,ai_extracted_json)
+        VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE post_url=VALUES(post_url),post_message=VALUES(post_message),image_url=VALUES(image_url),ai_extracted_json=COALESCE(VALUES(ai_extracted_json),ai_extracted_json)`,
+        [post.id, post.permalink_url || null, message, post.full_picture || null, extracted ? JSON.stringify(extracted) : null]);
+      if (saved.affectedRows) imported++;
+    }
+    res.json({ ok: true, found: (data.data || []).length, imported, note: "Nampidirina ao amin'ny queue hojerena. Tsy mamorona stock na vidiny tsy voamarina ny AI; hamarino alohan'ny hampidirana produit ao amin'ny catalogue." });
+  } catch (e) { console.error("Facebook Page import:", e); res.status(500).json({ error: "Tsy nahomby ny import publication Page." }); }
+});
+app.get("/api/facebook/imported-posts", adminOnly, async (req, res) => {
+  const rows = await query("SELECT * FROM facebook_post_imports WHERE import_status='new' ORDER BY created_at DESC LIMIT 100");
+  res.json(rows.map(r => ({ ...r, ai_extracted_json: typeof r.ai_extracted_json === 'string' ? JSON.parse(r.ai_extracted_json) : r.ai_extracted_json })));
+});
+app.post("/api/facebook/imported-posts/:id/ignore", adminOnly, async (req, res) => {
+  await query("UPDATE facebook_post_imports SET import_status='ignored' WHERE id=?", [req.params.id]);
+  res.json({ ok: true });
+});
+app.post("/api/facebook/imported-posts/:id/create-product", adminOnly, async (req, res) => {
+  try {
+    const rows = await query("SELECT * FROM facebook_post_imports WHERE id=? AND import_status='new'", [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: "Publication importée introuvable." });
+    const item = rows[0];
+    const ai = typeof item.ai_extracted_json === 'string' ? JSON.parse(item.ai_extracted_json) : (item.ai_extracted_json || {});
+    const name = String(ai.product_name || '').trim();
+    if (!name) return res.status(400).json({ error: "Tsy nahita anarana produit azo antoka ny AI. Fenoy manuel aloha." });
+    const price = Number.isFinite(Number(ai.price_display)) && ai.price_display !== null ? Number(ai.price_display) : 0;
+    const result = await query("INSERT INTO products (name,description,image_url,facebook_post_id,price_display,price_minimum,stock,is_active) VALUES (?,?,?,?,?,0,0,1)", [name, String(ai.description || item.post_message || ''), item.image_url || '', item.facebook_post_id, price]);
+    await query("UPDATE facebook_post_imports SET import_status='converted' WHERE id=?", [item.id]);
+    res.json({ ok: true, productId: result.insertId, note: "Produit draft noforonina miaraka amin'ny stock 0. Ampidiro/hamarino ny stock, prix raha tsy fantatra, couleur, taille ary pointure alohan'ny hivarotana." });
+  } catch (e) { console.error("Create imported product:", e); res.status(500).json({ error: "Tsy nahomby ny famoronana produit." }); }
+});
+
 app.post("/api/campaigns/generate", adminOnly, async (req, res) => {
   try {
     const { productId, tone="manintona", language="Malagasy" } = req.body || {};
@@ -390,7 +483,7 @@ app.post("/api/messenger/setup-menu", adminOnly, async (req, res) => {
 });
 
 app.get("/api/orders", adminOnly, async (req, res) => {
-  const orders = await query("SELECT * FROM orders ORDER BY created_at DESC LIMIT 100");
+  const orders = await query("SELECT o.*,c.client_code FROM orders o LEFT JOIN customers c ON c.psid=o.psid ORDER BY o.created_at DESC LIMIT 100");
   for (const order of orders) {
     order.items = await query("SELECT product_name,quantity,unit_price,variant_id,variant_attributes FROM order_items WHERE order_id=? ORDER BY id", [order.id]);
     order.items = order.items.map(item => ({ ...item, attributes: item.variant_attributes ? (typeof item.variant_attributes === "string" ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {} }));
@@ -426,11 +519,54 @@ app.post("/api/test-message", adminOnly, async (req, res) => {
   res.json({ reply });
 });
 
+async function publishDailyPageAds() {
+  if (!process.env.PAGE_ACCESS_TOKEN || !process.env.META_PAGE_ID) return;
+  const timezone = process.env.APP_TIMEZONE || "Indian/Antananarivo";
+  const nowParts = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+  const part = key => nowParts.find(x => x.type === key)?.value || "00";
+  const today = `${part("year")}-${part("month")}-${part("day")}`;
+  const nowTime = `${part("hour")}:${part("minute")}:00`;
+  // Query due rows separately to keep date/time comparisons in the configured Madagascar timezone.
+  const due = await query(`SELECT s.*,p.name,p.description,p.price_display,p.image_url,p.stock,p.is_active
+    FROM product_ad_schedules s JOIN products p ON p.id=s.product_id
+    WHERE s.is_enabled=1 AND p.is_active=1 AND (s.last_run_date IS NULL OR s.last_run_date < ?) AND (s.last_attempt_date IS NULL OR s.last_attempt_date < ?) AND s.publish_time <= ?`, [today, today, nowTime]);
+  for (const schedule of due) {
+    await query("UPDATE product_ad_schedules SET last_attempt_date=? WHERE product_id=?", [today, schedule.product_id]);
+    try {
+      const stockRows = await query(`SELECT p.stock,CASE WHEN EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id)
+        THEN (SELECT COALESCE(SUM(v2.stock),0) FROM product_variants v2 WHERE v2.product_id=p.id AND v2.is_active=1)
+        ELSE p.stock END AS available_stock FROM products p WHERE p.id=? AND p.is_active=1`, [schedule.product_id]);
+      const availableStock = Number(stockRows[0]?.available_stock || 0);
+      if (!stockRows.length || availableStock <= 0) {
+        await query("UPDATE product_ad_schedules SET is_enabled=0 WHERE product_id=?", [schedule.product_id]);
+        continue;
+      }
+      if (!schedule.image_url) continue;
+      const prompt = `Manorata publicité Facebook vaovao sy tsy mitovy amin'ny andro teo aloha amin'ny teny Malagasy. Produit: ${schedule.name}. Description voamarina: ${schedule.description || "Tsy misy"}. Prix: ${Number(schedule.price_display).toLocaleString("fr-FR")} Ar. Stock misy: ${availableStock}. Mamoròna JSON {"title":"","copy":"","hashtags":""}. Aza mamorona remise, livraison gratuite, garantie, caractéristiques na fampanantenana tsy voamarina.`;
+      let raw = await generateTextWithFallback(prompt);
+      raw = raw.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+      const ad = JSON.parse(raw);
+      const poster = await generatePoster({ id: schedule.product_id, name: schedule.name, price_display: schedule.price_display, image_url: schedule.image_url });
+      const message = [ad.title, ad.copy, ad.hashtags].filter(Boolean).join("\n\n");
+      const version = process.env.META_GRAPH_VERSION || "v27.0";
+      const params = new URLSearchParams({ access_token: process.env.PAGE_ACCESS_TOKEN, url: poster.image_url, caption: message, published: "true" });
+      const response = await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(process.env.META_PAGE_ID)}/photos`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: params });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message || "Meta Page publish failed");
+      const saved = await query("INSERT INTO ad_campaigns (product_id,title,copy_text,hashtags,target_mode,status,page_post_id,page_published_at) VALUES (?,?,?,?,'all','published_page',?,CURRENT_TIMESTAMP)", [schedule.product_id, ad.title, ad.copy, ad.hashtags || "", result.post_id || result.id]);
+      await query("UPDATE product_ad_schedules SET last_run_date=?,last_campaign_id=? WHERE product_id=?", [today, saved.insertId, schedule.product_id]);
+      console.log("[AUTO ADS] Published daily Page campaign", { productId: schedule.product_id, postId: result.post_id || result.id });
+    } catch (error) { console.error("[AUTO ADS] Daily publish failed:", schedule.product_id, error.message); }
+  }
+}
+
 const port = Number(process.env.PORT || 3000);
 if (require.main === module) {
   app.listen(port, () => console.log(`Commerce bot running on http://localhost:${port}`));
   // Best-effort cleanup every 6 hours; expired posters are also cleaned on poster API calls.
   cleanupExpiredPosters().catch(e => console.error("Initial poster cleanup:", e.message));
   setInterval(() => cleanupExpiredPosters().catch(e => console.error("Scheduled poster cleanup:", e.message)), 6 * 60 * 60 * 1000).unref();
+  publishDailyPageAds().catch(e => console.error("Initial daily ad check:", e.message));
+  setInterval(() => publishDailyPageAds().catch(e => console.error("Daily ad scheduler:", e.message)), 60 * 1000).unref();
 }
 module.exports = app;
