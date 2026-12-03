@@ -127,8 +127,12 @@ async function createPendingOrder(psid, deliveryType, address = '', deliveryFee 
     if (!Number.isFinite(fee) || fee < 0) throw new Error('Frais livraison tsy mety.');
     const total = subtotal + fee;
     const code = `CMD-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random()*90+10)}`;
-    const [order] = await conn.execute(`INSERT INTO orders (order_code,psid,delivery_type,delivery_address,delivery_fee,subtotal,total)
-      VALUES (?,?,?,?,?,?,?)`, [code, psid, deliveryType, address, fee, subtotal, total]);
+    const [customerRows] = await conn.execute('SELECT full_name,phone FROM customers WHERE psid=? FOR UPDATE', [psid]);
+    const customerName = customerRows[0]?.full_name || null;
+    const customerPhone = customerRows[0]?.phone || null;
+    if (!customerName || !customerPhone) throw new Error('Fenoy aloha ny anarana sy numéro téléphone an’ny client.');
+    const [order] = await conn.execute(`INSERT INTO orders (order_code,psid,customer_name,phone,delivery_type,delivery_address,delivery_fee,subtotal,total)
+      VALUES (?,?,?,?,?,?,?,?,?)`, [code, psid, customerName, customerPhone, deliveryType, address, fee, subtotal, total]);
     for (const item of items) {
       const attrs = item.attributes_json ? (typeof item.attributes_json === 'string' ? item.attributes_json : JSON.stringify(item.attributes_json)) : null;
       await conn.execute(`INSERT INTO order_items (order_id,product_id,product_name,unit_price,quantity,variant_id,variant_attributes)
