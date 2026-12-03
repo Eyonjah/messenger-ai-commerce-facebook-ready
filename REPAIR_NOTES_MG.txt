@@ -43,3 +43,9 @@ TESTS VITA ETO
 
 TSY NOSEDRAINA MIVANTANA
 - Connexion amin'ny TiDB Cloud, Meta Graph API, Gemini Image quota ary Cloudinary ao amin'ny kaontin'ny mpampiasa.
+
+
+FANAMBOARANA FANAMPINY 03/12/2026
+- Ny sary produit dia alefa amin'ny Messenger Send API image attachment tsirairay, fa tsy generic template image-only.
+- Rehefa manindry Acheter na Voir photo, tohizana ny variant/quantity flow rehefa vita ny fandefasana sary.
+- Ny webhook dia mitantana erreur isaky ny event ary manoratra ny payload sy ny stack ao amin'ny Render Logs, mba tsy hampijanona ireo event manaraka.
