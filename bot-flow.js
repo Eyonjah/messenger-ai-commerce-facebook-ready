@@ -1,0 +1,263 @@
+const { query } = require('./db');
+const { answerWithGemini, analyzeImageWithFallback } = require('./gemini');
+const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
+const { sendText, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
+
+const HANDOVER_TIMEOUT_MS = 15 * 60 * 1000;
+const MAIN_MENU = [
+  { title: '🔎 Mitady produit', payload: 'SEARCH_PRODUCT' },
+  { title: '🛍️ Catalogue', payload: 'CATALOGUE' },
+  { title: '🛒 Panier', payload: 'CART' },
+  { title: '📦 Commander', payload: 'CHECKOUT' },
+  { title: '🚚 Livraison', payload: 'DELIVERY_FEES' },
+  { title: '👤 Admin humain', payload: 'HUMAN_HANDOVER' }
+];
+function parseContext(row) {
+  if (!row?.context_json) return {};
+  try { return typeof row.context_json === 'string' ? JSON.parse(row.context_json) : row.context_json; }
+  catch { return {}; }
+}
+async function getConversation(psid) {
+  const rows = await query('SELECT * FROM conversations WHERE psid=?', [psid]);
+  const row = rows[0] || { handover: 0, state: 'chat', context_json: null };
+  if (Number(row.handover) === 1) {
+    const last = row.admin_last_activity_at || row.handover_started_at || row.updated_at;
+    const lastMs = last ? new Date(last).getTime() : Date.now();
+    if (Date.now() - lastMs >= HANDOVER_TIMEOUT_MS) {
+      await query("UPDATE conversations SET handover=0,state='chat',context_json=NULL,handover_started_at=NULL,admin_last_activity_at=NULL WHERE psid=?", [psid]);
+      return { ...row, handover: 0, state: 'chat', context_json: null };
+    }
+  }
+  return row;
+}
+async function saveConversation(psid, { handover, state, context, startHandover = false } = {}) {
+  const current = await getConversation(psid);
+  const nextHandover = handover === undefined ? Number(current.handover || 0) : (handover ? 1 : 0);
+  const nextState = state === undefined ? (current.state || 'chat') : state;
+  const nextContext = context === undefined ? parseContext(current) : context;
+  await query(`INSERT INTO conversations (psid,handover,state,context_json,handover_started_at,admin_last_activity_at)
+    VALUES (?,?,?,?,IF(?=1,CURRENT_TIMESTAMP,NULL),IF(?=1,CURRENT_TIMESTAMP,NULL))
+    ON DUPLICATE KEY UPDATE handover=VALUES(handover),state=VALUES(state),context_json=VALUES(context_json),
+    handover_started_at=IF(?=1,CURRENT_TIMESTAMP,IF(VALUES(handover)=0,NULL,handover_started_at)),
+    admin_last_activity_at=IF(?=1,CURRENT_TIMESTAMP,IF(VALUES(handover)=0,NULL,admin_last_activity_at))`,
+    [psid, nextHandover, nextState, JSON.stringify(nextContext), startHandover ? 1 : 0, startHandover ? 1 : 0, startHandover ? 1 : 0, startHandover ? 1 : 0]);
+}
+async function ensureCustomer(psid) {
+  await query('INSERT INTO customers (psid) VALUES (?) ON DUPLICATE KEY UPDATE updated_at=CURRENT_TIMESTAMP', [psid]);
+}
+async function mainMenu(psid, text = 'Tongasoa! Inona no tianao hatao?') {
+  await sendQuickReplies(psid, text, MAIN_MENU);
+}
+async function showProducts(psid, search = '') {
+  const products = await listProducts(search);
+  if (!products.length) { await sendText(psid, 'Tsy nahita produit misy stock mifanaraka amin’izany aho. Andramo teny hafa na mifandraisa amin’ny admin.'); return; }
+  const elements = products.map(p => ({
+    title: p.name,
+    subtitle: `${Number(p.price_display).toLocaleString('fr-FR')} Ar • Stock: ${p.available_stock ?? p.stock}`,
+    ...(p.image_url && /^https:\/\//i.test(p.image_url) ? { image_url: p.image_url } : {}),
+    buttons: [{ title: 'Hifidy / Acheter', payload: `PRODUCT|${p.id}` }, ...(p.product_url && /^https:\/\//i.test(p.product_url) ? [{ type: 'web_url', title: 'Hijery lien', url: p.product_url }] : [])]
+  }));
+  await sendGenericTemplate(psid, elements);
+  await sendQuickReplies(psid, 'Afaka misafidy produit ianao na miverina amin’ny menu.', [{ title: 'Menu', payload: 'MAIN_MENU' }, { title: 'Panier', payload: 'CART' }]);
+}
+async function askVariant(psid, productId, chosen = {}) {
+  const selection = await getVariantSelection(productId, chosen);
+  if (selection.soldOut) return sendText(psid, 'Lany stock avokoa ny variantes amin’ity produit ity amin’izao.');
+  if (!selection.hasVariants) {
+    const products = await query('SELECT id,name,stock FROM products WHERE id=? AND is_active=1', [productId]);
+    if (!products.length || Number(products[0].stock) < 1) return sendText(psid, 'Tsy misy stock intsony ity produit ity.');
+    await saveConversation(psid, { state: 'select_quantity', context: { productId, variantId: 0, attributes: {} } });
+    const max = Math.min(5, Number(products[0].stock));
+    return sendQuickReplies(psid, `${products[0].name}\nFiry no tianao?`, Array.from({ length: max }, (_, i) => ({ title: String(i + 1), payload: `QTY|${productId}|0|${i + 1}` })));
+  }
+  if (!selection.complete) {
+    await saveConversation(psid, { state: 'select_variant', context: { productId, chosen } });
+    const replies = selection.options.slice(0, 13).map(value => ({ title: value, payload: `VAR|${productId}|${encodeURIComponent(selection.nextKey)}|${encodeURIComponent(value)}` }));
+    if (!replies.length) return sendText(psid, 'Tsy misy safidy manana stock amin’izao.');
+    return sendQuickReplies(psid, `Safidio ny ${selection.nextKey} (ireo mbola misy stock ihany):`, replies);
+  }
+  if (!selection.variant) return sendText(psid, 'Tsy misy stock amin’io combinaison io. Andramo safidy hafa.');
+  await saveConversation(psid, { state: 'select_quantity', context: { productId, variantId: selection.variant.id, attributes: selection.variant.attributes } });
+  const max = Math.min(5, Number(selection.variant.stock));
+  const detail = Object.entries(selection.variant.attributes).map(([k, v]) => `${k}: ${v}`).join(' • ');
+  const productRows = await query('SELECT name FROM products WHERE id=?', [productId]);
+  await sendQuickReplies(psid, `${productRows[0]?.name || 'Produit'}\n${detail}\nStock: ${selection.variant.stock}\nFiry no tianao?`, Array.from({ length: max }, (_, i) => ({ title: String(i + 1), payload: `QTY|${productId}|${selection.variant.id}|${i + 1}` })));
+}
+async function showCart(psid) {
+  const items = await getCart(psid);
+  if (!items.length) { await sendText(psid, 'Mbola foana ny panier-nao.'); return mainMenu(psid); }
+  const lines = items.map(i => {
+    const attrs = Object.entries(i.attributes || {}).map(([k, v]) => `${k}: ${v}`).join(', ');
+    return `• ${i.name}${attrs ? ` (${attrs})` : ''} ×${i.quantity} — ${(Number(i.price_display) * i.quantity).toLocaleString('fr-FR')} Ar`;
+  });
+  const total = items.reduce((sum, i) => sum + Number(i.price_display) * i.quantity, 0);
+  await sendButtonTemplate(psid, `Panier-nao:\n${lines.join('\n')}\n\nSous-total: ${total.toLocaleString('fr-FR')} Ar`, [
+    { title: 'Commander', payload: 'CHECKOUT' }, { title: 'Foana panier', payload: 'CLEAR_CART' }, { title: 'Catalogue', payload: 'CATALOGUE' }
+  ]);
+}
+async function showDeliveryFees(psid, forCheckout = false) {
+  const rates = await query('SELECT id,area,fee FROM delivery_rates WHERE is_active=1 ORDER BY area LIMIT 13');
+  if (!rates.length) return sendText(psid, 'Mbola tsy misy frais livraison voasoratra. Mifandraisa amin’ny admin azafady.');
+  const rateLines = rates.map(r => `• ${r.area}: ${Number(r.fee).toLocaleString('fr-FR')} Ar`).join('\n');
+  await sendQuickReplies(psid, `Frais livraison voasoratra:\n${rateLines}\n\n${forCheckout ? 'Safidio ny faritra handefasana ny commande:' : 'Safidio ny faritra raha hijery ny tarif:'}`, rates.map(r => ({ title: r.area, payload: `AREA|${r.id}|${forCheckout ? 1 : 0}` })));
+}
+async function startCheckout(psid) {
+  const cart = await getCart(psid);
+  if (!cart.length) return sendText(psid, 'Foana ny panier-nao. Misafidiana produit aloha.');
+  await sendQuickReplies(psid, 'Ahoana no handraisanao ny commande?', [
+    { title: 'Livraison', payload: 'DELIVERY' }, { title: 'Retrait / Pickup', payload: 'PICKUP' }
+  ]);
+}
+async function handlePayload(psid, payload, text = '') {
+  const convo = await getConversation(psid);
+  if (Number(convo.handover) === 1 && payload !== 'BOT_RESUME') {
+    return sendText(psid, 'Mbola eo am-pelatanan’ny admin ny resaka. Hiverina ho azy amin’ny bot rehefa tsy misy activité admin mandritra ny 15 minitra.');
+  }
+  if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
+  if (payload === 'HUMAN_HANDOVER') {
+    await saveConversation(psid, { handover: true, state: 'human', context: {}, startHandover: true });
+    return sendButtonTemplate(psid, 'Eny ary, ampitaina amin’ny admin humain ny resakao. Hiato aloha ny valin’ny bot. Raha tsy misy activité admin mandritra ny 15 minitra dia hiverina ho azy izy.', [{ title: 'Hiverina amin’ny bot', payload: 'BOT_RESUME' }]);
+  }
+  if (payload === 'GET_STARTED' || payload === 'MAIN_MENU') return mainMenu(psid);
+  if (payload === 'CATALOGUE') return showProducts(psid);
+  if (payload === 'SEARCH_PRODUCT') { await saveConversation(psid, { state: 'search_product', context: {} }); return sendText(psid, 'Soraty ny anarana na teny mamaritra ilay produit tadiavinao. Raha misy lien produit dia azonao alefa koa.'); }
+  if (payload === 'CART') return showCart(psid);
+  if (payload === 'CLEAR_CART') { await clearCart(psid); await sendText(psid, 'Voafafa ny panier.'); return mainMenu(psid); }
+  if (payload === 'CHECKOUT') return startCheckout(psid);
+  if (payload === 'DELIVERY_FEES') return showDeliveryFees(psid, false);
+  if (payload === 'DELIVERY') return showDeliveryFees(psid, true);
+  if (payload === 'PICKUP') {
+    try { const order = await createPendingOrder(psid, 'pickup'); await sendText(psid, `Voaray ny commande ${order.code}. Total: ${order.total.toLocaleString('fr-FR')} Ar. Statut: EN ATTENTE DE PAIEMENT. Ny admin ihany no manamarina ny paiement.`); return mainMenu(psid); }
+    catch (e) { return sendText(psid, e.message); }
+  }
+  if (payload.startsWith('PRODUCT|')) return askVariant(psid, Number(payload.split('|')[1]), {});
+  if (payload.startsWith('VAR|')) {
+    const [, productId, key, value] = payload.split('|');
+    const context = parseContext(convo);
+    const chosen = { ...(context.chosen || {}), [decodeURIComponent(key)]: decodeURIComponent(value) };
+    return askVariant(psid, Number(productId), chosen);
+  }
+  if (payload.startsWith('QTY|')) {
+    const [, productId, variantId, quantity] = payload.split('|');
+    try {
+      const added = await addToCart(psid, Number(productId), Number(quantity), Number(variantId));
+      const attrs = Object.entries(added.attributes || {}).map(([k, v]) => `${k}: ${v}`).join(' • ');
+      await sendButtonTemplate(psid, `${added.name}${attrs ? ` (${attrs})` : ''} ×${quantity} nampidirina tao anaty panier.`, [
+        { title: 'Hijery panier', payload: 'CART' }, { title: 'Hanohy hividy', payload: 'CATALOGUE' }, { title: 'Commander', payload: 'CHECKOUT' }
+      ]);
+      return saveConversation(psid, { state: 'chat', context: {} });
+    } catch (e) { return sendText(psid, e.message); }
+  }
+  if (payload.startsWith('AREA|')) {
+    const [, rawId, checkoutFlag] = payload.split('|');
+    const rows = await query('SELECT id,area,fee FROM delivery_rates WHERE id=? AND is_active=1', [Number(rawId)]);
+    if (!rows.length) return sendText(psid, 'Tsy hita intsony io faritra io.');
+    if (checkoutFlag !== '1') { await sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar.`); return mainMenu(psid); }
+    await saveConversation(psid, { state: 'checkout_address', context: { area: rows[0].area, fee: Number(rows[0].fee) } });
+    return sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar. Soraty ny adiresy feno handefasana ny commande.`);
+  }
+  return sendText(psid, 'Tsy azoko ilay safidy. Andramo indray ny menu.');
+}
+async function handleText(psid, text) {
+  const message = String(text || '').trim();
+  const convo = await getConversation(psid);
+  if (/^(bot|reprendre|hiverina amin'ny bot)$/i.test(message)) return handlePayload(psid, 'BOT_RESUME');
+  if (/admin|humain|responsable/i.test(message)) return handlePayload(psid, 'HUMAN_HANDOVER');
+  if (Number(convo.handover) === 1) return sendText(psid, 'Efa voaray ny hafatrao. Mbola eo am-pelatanan’ny admin ny resaka.');
+  const context = parseContext(convo);
+  if (convo.state === 'checkout_address') {
+    try {
+      const order = await createPendingOrder(psid, 'delivery', `${context.area}: ${message}`, Number(context.fee || 0));
+      await saveConversation(psid, { state: 'chat', context: {} });
+      await sendText(psid, `Voaray ny commande ${order.code}. Frais livraison: ${order.fee.toLocaleString('fr-FR')} Ar. Total: ${order.total.toLocaleString('fr-FR')} Ar. Statut: EN ATTENTE DE PAIEMENT. Ny admin ihany no manamarina ny paiement.`);
+      return mainMenu(psid);
+    } catch (e) { return sendText(psid, e.message); }
+  }
+  if (convo.state === 'search_product') {
+    await saveConversation(psid, { state: 'chat', context: {} });
+    const found = await listProducts(message);
+    if (found.length) return showProducts(psid, message);
+    const catalogue = await listProducts();
+    try {
+      const help = await answerWithGemini({ message: `Tsy nahita vokatra mifanaraka amin'ny teny hoe “${message}” izahay. Ampio ilay client hanazava izay tadiaviny, ary aza mamorona vokatra na vidiny.`, products: catalogue });
+      await sendText(psid, help);
+      return mainMenu(psid, 'Afaka misafidy amin’ny menu ianao, na manoratra izay tadiavinao amin’ny teny tsotra.');
+    } catch { return mainMenu(psid, 'Tsy nahita ilay produit aho. Azonao faritana amin’ny teny hafa ve?'); }
+  }
+  if (convo.state === 'select_variant' && context.productId) {
+    const selection = await getVariantSelection(context.productId, context.chosen || {});
+    const productRows = await query('SELECT id,name,description,price_display FROM products WHERE id=?', [context.productId]);
+    if (selection.nextKey && selection.options.length) {
+      const options = selection.options;
+      const typed = options.find(value => String(value).toLocaleLowerCase() === message.toLocaleLowerCase());
+      if (typed) return askVariant(psid, context.productId, { ...(context.chosen || {}), [selection.nextKey]: typed });
+      try {
+        const help = await answerWithGemini({ message: `Manontany fanampiana ny client amin'ny fisafidianana ${selection.nextKey} ho an'ny ${productRows[0]?.name || 'produit'}. Ireto ihany no safidy tena misy stock: ${options.join(', ')}. Hazavao amin'ny fomba tsotra fa tokony hifidy iray amin'ireo izy; aza manampy safidy hafa. Hafatry ny client: ${message}`, products: productRows });
+        await sendText(psid, help);
+      } catch { await sendText(psid, `Ireto ihany no ${selection.nextKey} mbola misy stock. Safidio izay tianao.`); }
+      return sendQuickReplies(psid, `Safidio ny ${selection.nextKey}:`, options.slice(0, 13).map(value => ({ title: value, payload: `VAR|${context.productId}|${encodeURIComponent(selection.nextKey)}|${encodeURIComponent(value)}` })));
+    }
+  }
+  if (convo.state === 'select_quantity' && context.productId) {
+    const rows = context.variantId ? await query('SELECT stock,attributes_json FROM product_variants WHERE id=? AND product_id=? AND is_active=1', [context.variantId, context.productId]) : await query('SELECT stock,NULL AS attributes_json FROM products WHERE id=? AND is_active=1', [context.productId]);
+    if (rows.length) {
+      const stock = Number(rows[0].stock);
+      const max = Math.min(5, stock);
+      if (max < 1) return sendText(psid, 'Tsy misy stock intsony amin’io variante io.');
+      const attrs = rows[0].attributes_json ? (typeof rows[0].attributes_json === 'string' ? JSON.parse(rows[0].attributes_json) : rows[0].attributes_json) : {};
+      const detail = Object.entries(attrs).map(([k,v]) => `${k}: ${v}`).join(', ');
+      try { await sendText(psid, await answerWithGemini({ message: `Ampio ny client hisafidy quantité. Produit ${context.productId}; variante ${detail || 'standard'}; stock ambony indrindra ${stock}. Hazavao fa afaka misafidy isa amin'ny bokotra izy. Hafatra: ${message}`, products: [] })); }
+      catch { await sendText(psid, `Stock disponible: ${stock}. Safidio ny quantité amin'ny bokotra.`); }
+      return sendQuickReplies(psid, 'Firy no tianao?', Array.from({ length: max }, (_, i) => ({ title: String(i + 1), payload: `QTY|${context.productId}|${context.variantId || 0}|${i + 1}` })));
+    }
+  }
+  if (/^(menu|salama|bonjour|hi|hello)$/i.test(message)) return mainMenu(psid);
+  if (/^(panier|cart)$/i.test(message)) return showCart(psid);
+  if (/^(catalogue|produit|produits)$/i.test(message)) return showProducts(psid);
+  if (/admin|humain|responsable/i.test(message)) return handlePayload(psid, 'HUMAN_HANDOVER');
+  // Exact product link or product-name search.
+  const products = await listProducts(message);
+  if (products.length && (message.length > 2)) return showProducts(psid, message);
+  const all = await listProducts();
+  try {
+    const reply = await answerWithGemini({ message, products: all });
+    await sendText(psid, reply);
+    return sendQuickReplies(psid, 'Afaka misafidy amin’ireto koa ianao:', MAIN_MENU);
+  } catch (error) {
+    console.error('[BOT FLOW] AI providers failed:', error.message);
+    return sendText(psid, 'Miala tsiny fa sahirana vetivety ny assistant. Azonao ampiasaina ny bokotra/menu eto ambany.').then(() => mainMenu(psid));
+  }
+}
+async function handleMessengerEvent(psid, event) {
+  await ensureCustomer(psid);
+  if (event.postback?.payload) return handlePayload(psid, String(event.postback.payload));
+  const quickPayload = event.message?.quick_reply?.payload;
+  if (quickPayload) return handlePayload(psid, String(quickPayload), event.message?.text || '');
+  if (event.message?.attachments?.length) {
+    const attachment = event.message.attachments[0];
+    if (attachment.type === 'image' && attachment.payload?.url) {
+      try {
+        const products = await listProducts();
+        const raw = await analyzeImageWithFallback(attachment.payload.url, products, event.message.text || '');
+        const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        const match = cleaned.match(/\{[\s\S]*\}/);
+        const data = match ? JSON.parse(match[0]) : {};
+        const product = products.find(p => Number(p.id) === Number(data.product_id));
+        if (product) {
+          await sendText(psid, `Mety ho ${product.name} ilay entana hita amin’ny sary. Ity ny produit ao amin’ny catalogue:`);
+          return showProducts(psid, product.name);
+        }
+        await sendText(psid, 'Voaray ny sary, saingy tsy nahita produit tena azo antoka mifanaraka aminy aho. Ireto ny entana misy stock azonao jerena:');
+        return showProducts(psid);
+      } catch (error) {
+        console.warn('[BOT FLOW] Image matching failed:', error.message);
+        await sendText(psid, 'Voaray ny sarinao fa tsy afaka namantatra azy aho amin’izao. Azonao soratana ny anaran’ilay produit na ny antsipiriany tadiavinao.');
+        return mainMenu(psid);
+      }
+    }
+    if (attachment.type === 'fallback') return sendText(psid, 'Voaray ny lien na attachment. Raha lien produit no alefanao dia hiezaka hitady azy ao amin’ny catalogue aho; azonao ampiana anaran’ilay entana koa.');
+  }
+  if (event.message?.text) return handleText(psid, event.message.text);
+  return mainMenu(psid);
+}
+module.exports = { handleMessengerEvent, mainMenu, getConversation, saveConversation, HANDOVER_TIMEOUT_MS };
