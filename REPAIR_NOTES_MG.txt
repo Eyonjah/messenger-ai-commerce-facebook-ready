@@ -49,3 +49,11 @@ FANAMBOARANA FANAMPINY 03/12/2026
 - Ny sary produit dia alefa amin'ny Messenger Send API image attachment tsirairay, fa tsy generic template image-only.
 - Rehefa manindry Acheter na Voir photo, tohizana ny variant/quantity flow rehefa vita ny fandefasana sary.
 - Ny webhook dia mitantana erreur isaky ny event ary manoratra ny payload sy ny stack ao amin'ny Render Logs, mba tsy hampijanona ireo event manaraka.
+
+Fanampiny 03/12/2026:
+- Nampidirina ny négociation prix ao amin'ny resaka produit: raha 20 000 Ar ny prix affiché ary 15 000 Ar ny prix minimum, tolotra 13 000 Ar dia mahazo contre-offre 18 000 Ar; raha mbola manolotra ambany ny minimum indray ny client (oh: 14 000 Ar), dia 15 000 Ar fix no farany.
+- Ny prix nifanarahana dia tehirizina ao amin'ny panier sy order_items, ka tsy miverina amin'ny prix affiché rehefa manao commande.
+- Ampiana tsanganana carts.unit_price amin'ny migration additive; ny panier taloha tsy misy negotiated price dia mbola mampiasa price_display.
+- Ny galerie Voir photo dia aseho amin'ny carousel Messenger misy ireo sary 1–3, fa tsy sary tokana.
+- Zava-dehibe: ampidiro ao amin'ny admin ny Prix minimum ho an'ny produit tsirairay. Raha 0 na tsy voafaritra dia raisina ho prix affiché ny minimum (tsy misy remise automatique).
+- Fanamarinana: node --check amin'ny fichiers JavaScript; mbola tsy nisy test mivantana tamin'ny Meta/TiDB/Cloudinary.
