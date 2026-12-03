@@ -1,0 +1,14 @@
+FANAMBOARANA MESSENGER AI COMMERCE — 03/12/2026
+
+Fanovana natao:
+1. Gemini Image: ny sary source rehetra avadika JPEG alohan'ny fandefasana; response_format.mime_type dia image/jpeg.
+2. Facebook import: published_posts + pagination hatramin'ny pejy 5; error Meta misy code/subcode sy fanazavana momba ny permissions.
+3. JSON dashboard: tsy manandrana parse HTML ho JSON intsony; /api/orders tsy mampijanona ny Node rehefa tsy hita client_code; API tsy fantatra mamerina JSON 404.
+4. DB compatibility: rehefa manomboka ny serveur dia manampy tsikelikely ireo colonnes/tables additive ilaina amin'ny customers, variants, cart, order_items, conversations, poster, import ary daily ads. Tsy mamafa ny produits/commandes.
+5. Variantes: ny dashboard admin dia afaka mahita koa ireo variantes active manana stock 0; tsy aseho amin'ny client ny safidy tsy misy stock.
+6. Messenger: misy safidy fiteny foana ao amin'ny menu sy WhatsApp 034 46 756 87.
+7. Publicité: voatahiry ny fandaharam-pamoahana Page, ary ajanona rehefa tsy misy stock araka ny logique efa ao amin'ny serveur.
+
+ZAVA-DEHIBE: Tsy nisy test tena izy tamin'ny Facebook Graph API, Gemini Image API, Cloudinary na TiDB an'ny kaontinao satria mila ny credentials sy ny tontolo Render-nao ireo. Ny import dia mbola mitaky Page Access Token sy permissions Meta mety. Ny affiche dia mbola mitaky GEMINI_API_KEY manana fidirana amin'ny modely GEMINI_IMAGE_MODEL sy CLOUDINARY_URL.
+
+Aorian'ny deploy: jereo ny Render Logs raha misy [DB MIGRATION] Compatibility checks complete. Avy eo dashboard > Midira / Refresh > Apetraho ny menu Messenger. Aza mampiditra .env na token ao amin'ny GitHub.
