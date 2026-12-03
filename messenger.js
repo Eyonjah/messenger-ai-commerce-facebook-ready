@@ -46,7 +46,9 @@ async function setupMessengerProfile() {
       { type: 'postback', title: 'Panier', payload: 'CART' },
       { type: 'postback', title: 'Commander', payload: 'CHECKOUT' },
       { type: 'postback', title: 'Frais livraison', payload: 'DELIVERY_FEES' },
-      { type: 'postback', title: 'Hiresaka amin’ny admin', payload: 'HUMAN_HANDOVER' }
+      { type: 'postback', title: 'Fiteny / Langue', payload: 'LANGUAGE_MENU' },
+      { type: 'postback', title: 'Hiresaka amin’ny admin', payload: 'HUMAN_HANDOVER' },
+      { type: 'web_url', title: 'WhatsApp 034 46 756 87', url: 'https://wa.me/261344675687', webview_height_ratio: 'full' }
     ] }]
   };
   return graphPost('me/messenger_profile', payload);
