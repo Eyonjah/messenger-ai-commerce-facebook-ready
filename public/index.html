@@ -19,8 +19,8 @@
   <p><small>Dashboard tsotra ho an'ny fitantanana produits sy commandes. Ampidiro ny ADMIN_TOKEN.</small></p>
   <section class="card">
     <label>Admin token <input id="token" type="password" placeholder="ADMIN_TOKEN"></label>
-    <button onclick="loadAll()">Midira / Refresh</button>
-    <span id="status"></span>
+    <button onclick="loadAll()">Midira / Refresh</button> <button onclick="setupMessengerMenu()">Apetraho ny menu Messenger</button>
+    <span id="status"></span><p class="muted">Groq no IA principale; Gemini no secours. Ny menu dia mila PAGE_ACCESS_TOKEN sy pages_messaging.</p>
   </section>
   <section class="card">
     <h2>Ajouter produit</h2>
@@ -38,13 +38,16 @@
     <button onclick="addProduct()">Enregistrer produit</button>
   </section>
   <section class="card"><h2>Produits sy sariny</h2><p class="muted">Produit tsirairay dia manana sary raikitra. Ampidiro indray mandeha ny sariny; io foana no ampiasaina amin'ny affiche sy publicité rehetra momba azy. Azonao soloina rehefa ilaina.</p><div id="products">Tsindrio Midira / Refresh.</div></section>
+  <section class="card"><h2>Variantes, couleur, taille, pointure</h2><p class="muted">Ampiasao ny bokotra “Variantes” eo amin’ny produit. Ampidiro combinaison iray isaky ny ligne amin’ny endrika JSON. Ohatra: [{"attributes":{"Couleur":"Noir","Taille":"M"},"stock":5},{"attributes":{"Couleur":"Blanc","Taille":"L"},"stock":2}]. Ny client dia tsy hahita afa-tsy combinaison sy safidy mbola misy stock.</p></section>
+  <section class="card"><h2>Frais livraison</h2><div class="grid"><input id="rateArea" placeholder="Faritra / Quartier"><input id="rateFee" type="number" min="0" placeholder="Frais (Ar)"></div><button onclick="saveRate()">Enregistrer frais</button><div id="rates"></div></section>
+  <section class="card"><h2>Resaka mila admin humain</h2><p class="muted">Rehefa mamaly ny admin dia havaozina ny fotoana. Raha tsy misy activité admin mandritra ny 15 minitra dia miverina ho azy ny bot.</p><div id="conversations"></div></section>
   <section class="card"><h2>Mes groupes Facebook</h2>
     <p class="muted">Ampidiro indray mandeha ny anaran'ny groupe sy ny lien. Tsy manao publication automatique ao amin'ny groupes ny API Meta; ny dashboard no manomana texte/sary ary manokatra ny groupe mba ianao no manindry Publier.</p>
     <div class="grid"><input id="groupName" placeholder="Anaran'ny groupe"><input id="groupUrl" placeholder="Lien Facebook du groupe"><input id="groupCategory" placeholder="Catégorie (Mode, High-tech...)" value="Général"></div>
     <button onclick="addGroup()">Ajouter groupe</button><div id="groups"></div>
   </section>
   <section class="card"><h2>IA Publicité</h2>
-    <p class="muted">Safidio ny produit. Ny Gemini no manoratra ny texte publicitaire; ny sarin'ilay produit efa voatahiry no ampiasaina foana amin'ny affiche. Tsy mampiasa Gemini Image intsony ity rafitra ity.</p>
+    <p class="muted">Safidio ny produit. Groq no manoratra ny texte publicitaire; Gemini no secours; ny sarin'ilay produit efa voatahiry no ampiasaina foana amin'ny affiche. Tsy mampiasa Gemini Image intsony ity rafitra ity.</p>
     <div class="grid"><select id="campaignProduct"><option value="">-- Produit --</option></select><select id="campaignTone"><option value="manintona">Manintona</option><option value="professionnel">Professionnel</option><option value="promotion">Promotion</option><option value="luxe">Luxe</option><option value="jeune">Jeune</option></select><select id="campaignLanguage"><option>Malagasy</option><option>Français</option><option>Malagasy sy Français</option></select></div>
     <button onclick="generateAd()">✨ Mamorona texte amin'ny IA</button>
     <input id="adTitle" placeholder="Titre publicité" style="width:95%"><textarea id="adCopy" rows="5" style="width:95%" placeholder="Texte publicitaire"></textarea><input id="adTags" placeholder="#hashtags" style="width:95%">
@@ -69,23 +72,43 @@
     async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{...headers(),...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur');return d}
     async function loadAll(){
       try{
-        const [p,o,s,g,c,posters]=await Promise.all([api('/api/products'),api('/api/orders'),api('/api/payment-sms'),api('/api/groups'),api('/api/campaigns'),api('/api/posters')]);
+        const [p,o,s,g,c,posters,rates,conversations]=await Promise.all([api('/api/products'),api('/api/orders'),api('/api/payment-sms'),api('/api/groups'),api('/api/campaigns'),api('/api/posters'),api('/api/delivery-rates'),api('/api/conversations')]);
         $('status').textContent='Connecté';
         window.productsData=p;
         const oldProduct=$('campaignProduct').value;
-        $('campaignProduct').innerHTML='<option value="">-- Produit --</option>'+p.filter(x=>x.is_active&&x.stock>0).map(x=>`<option value="${x.id}">${esc(x.name)} — ${x.price_display} Ar</option>`).join('');
-        if(oldProduct && p.some(x=>String(x.id)===oldProduct && x.is_active && x.stock>0)) $('campaignProduct').value=oldProduct;
+        $('campaignProduct').innerHTML='<option value="">-- Produit --</option>'+p.filter(x=>x.is_active&&(Number(x.stock)>0||Number(x.available_stock)>0)).map(x=>`<option value="${x.id}">${esc(x.name)} — ${x.price_display} Ar</option>`).join('');
+        if(oldProduct && p.some(x=>String(x.id)===oldProduct && x.is_active && (Number(x.stock)>0 || Number(x.available_stock)>0))) $('campaignProduct').value=oldProduct;
         showSelectedProductImage();
         $('groups').innerHTML=g.map(x=>`<span class="groupitem">${esc(x.name)} (${esc(x.category)}) <a href="${esc(x.group_url)}" target="_blank" rel="noopener">Sokafy</a> <button onclick="deleteGroup(${x.id})">×</button></span>`).join('')||'Mbola tsy misy groupe.';
         $('groupPicker').innerHTML=g.filter(x=>x.is_active).map(x=>`<label class="groupitem"><input type="checkbox" value="${x.id}">${esc(x.name)}</label>`).join('')||'Ampidiro aloha ny groupe.';
         $('campaigns').innerHTML=c.map(x=>`<article class="groupitem"><b>${esc(x.title)}</b> — ${esc(x.product_name)}<p>${esc(x.copy_text)}</p><small>${x.target_mode==='all'?'Groupe rehetra':x.groups.map(g=>esc(g.name)).join(', ')}</small><p>${x.groups.map(g=>`<a target="_blank" rel="noopener" href="${esc(g.group_url)}">${esc(g.name)}</a>`).join(' · ')}</p><button onclick="copyAd(${x.id})">Copier texte</button> ${x.page_post_id?'<small>Page: publié ('+esc(x.page_post_id)+')</small>':`<button onclick="publishPage(${x.id})">Publier sur ma Page</button>`}</article>`).join('')||'Mbola tsy misy campagne.';
         window.campaignData=c;
         renderPosters(posters);
-        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Modifier / Image / Supprimer</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><button onclick="editProduct(${x.id})">Modifier</button><br><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Modifier l'image</button><br>${x.is_active?`<button style="background:#b42318" onclick="deleteProduct(${x.id})">Supprimer</button>`:`<button style="background:#067647" onclick="restoreProduct(${x.id})">Réactiver</button>`}</td></tr>`).join('')+'</table>';
-        $('orders').innerHTML='<table><tr><th>Référence</th><th>Client PSID</th><th>Total</th><th>Statut</th><th>Action</th></tr>'+o.map(x=>`<tr><td>${esc(x.order_code)}</td><td>${esc(x.psid)}</td><td>${x.total} Ar</td><td>${x.status}</td><td>${x.status==='pending_payment'?`<button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>`:''}</td></tr>`).join('')+'</table>';
+        $('products').innerHTML='<table><tr><th>ID</th><th>Sary</th><th>Produit</th><th>Prix</th><th>Stock</th><th>Statut</th><th>Modifier / Variantes / Image / Supprimer</th></tr>'+p.map(x=>`<tr><td>${x.id}</td><td>${x.image_url?`<img src="${esc(x.image_url)}" alt="" style="width:58px;height:58px;object-fit:contain;border-radius:8px;background:#fff">`:'Tsy misy'}</td><td>${esc(x.name)}</td><td>${x.price_display} Ar</td><td>${x.stock}</td><td>${x.is_active?'Actif':'Inactif'}</td><td><button onclick="editProduct(${x.id})">Modifier</button> <button onclick="manageVariants(${x.id})">Variantes</button><br><input id="replaceImage-${x.id}" type="file" accept="image/png,image/jpeg,image/webp" style="max-width:150px"><button onclick="replaceProductImage(${x.id})">Modifier l'image</button><br>${x.is_active?`<button style="background:#b42318" onclick="deleteProduct(${x.id})">Supprimer</button>`:`<button style="background:#067647" onclick="restoreProduct(${x.id})">Réactiver</button>`}</td></tr>`).join('')+'</table>';
+        $('orders').innerHTML='<table><tr><th>Référence</th><th>Client PSID</th><th>Produits / variantes</th><th>Total</th><th>Statut</th><th>Action</th></tr>'+o.map(x=>`<tr><td>${esc(x.order_code)}</td><td>${esc(x.psid)}</td><td>${(x.items||[]).map(i=>`${esc(i.product_name)} ×${i.quantity} ${Object.entries(i.attributes||{}).map(([k,v])=>esc(k)+': '+esc(v)).join(', ')}`).join('<br>')}</td><td>${x.total} Ar</td><td>${x.status}</td><td>${x.status==='pending_payment'?`<button onclick="paid('${esc(x.order_code)}')">Confirmer payé</button>`:''}</td></tr>`).join('')+'</table>';
         $('smsInbox').innerHTML='<table><tr><th>Date</th><th>Sender</th><th>SMS</th><th>Statut</th><th>Action</th></tr>'+s.map(x=>`<tr><td>${esc(x.received_at)}</td><td>${esc(x.sender)}</td><td>${esc(x.message_text)}</td><td>${esc(x.review_status)}</td><td>${x.review_status==='new'?`<button onclick="linkSms(${x.id})">Associer à une commande</button>`:''}</td></tr>`).join('')+'</table>';
+        $('rates').innerHTML='<table><tr><th>Faritra</th><th>Frais</th><th>Action</th></tr>'+rates.map(x=>`<tr><td>${esc(x.area)}</td><td>${x.fee} Ar</td><td>${x.is_active?`<button onclick="deleteRate(${x.id})">Désactiver</button>`:'Inactif'}</td></tr>`).join('')+'</table>';
+        $('conversations').innerHTML='<table><tr><th>PSID</th><th>Mode</th><th>Dernière activité admin</th><th>Action</th></tr>'+conversations.map(x=>`<tr><td>${esc(x.psid)}</td><td>${x.handover?'Admin humain':'Bot'}</td><td>${esc(x.admin_last_activity_at||'-')}</td><td>${x.handover?`<button onclick="replyAdmin('${esc(x.psid)}')">Mamaly</button> <button onclick="resumeBot('${esc(x.psid)}')">Averina amin’ny bot</button>`:`<button onclick="handoverAdmin('${esc(x.psid)}')">Handover</button>`}</td></tr>`).join('')+'</table>';
       }catch(e){$('status').textContent=e.message}
     }
+    async function setupMessengerMenu(){try{const d=await api('/api/messenger/setup-menu',{method:'POST',body:'{}'});alert(d.note)}catch(e){alert(e.message)}}
+    async function manageVariants(id){
+      try{
+        const current=await api('/api/products/'+id+'/variants');
+        const rows=current.map(v=>({attributes:v.attributes||v.attributes_json,stock:Number(v.stock)}));
+        const example=JSON.stringify(rows,null,2);
+        const raw=prompt('Variantes disponibles (JSON). Ataovy combinaison iray isaky ny stock. Exemple: [{\"attributes\":{\"Couleur\":\"Noir\",\"Taille\":\"M\"},\"stock\":5}]. Apetraka [] raha tianao hofoanana ny safidy rehetra (tsy hisy stock azo vidiana):',example);
+        if(raw===null)return;
+        const variants=JSON.parse(raw);
+        await api('/api/products/'+id+'/variants',{method:'PUT',body:JSON.stringify({variants})});
+        alert('Variantes sy stock voatahiry. Ny safidy lany stock dia tsy hiseho amin’ny client.');await loadAll();
+      }catch(e){alert('Erreur variantes: '+e.message)}
+    }
+    async function saveRate(){try{await api('/api/delivery-rates',{method:'POST',body:JSON.stringify({area:$('rateArea').value,fee:Number($('rateFee').value)})});$('rateArea').value='';$('rateFee').value='';await loadAll()}catch(e){alert(e.message)}}
+    async function deleteRate(id){if(!confirm('Désactiver ce tarif?'))return;try{await api('/api/delivery-rates/'+id,{method:'DELETE'});await loadAll()}catch(e){alert(e.message)}}
+    async function replyAdmin(psid){const message=prompt('Hafatra alefa amin’ny client');if(!message)return;try{await api('/api/admin/reply/'+encodeURIComponent(psid),{method:'POST',body:JSON.stringify({message})});await loadAll()}catch(e){alert(e.message)}}
+    async function handoverAdmin(psid){try{await api('/api/handover/'+encodeURIComponent(psid),{method:'POST',body:'{}'});await loadAll()}catch(e){alert(e.message)}}
+    async function resumeBot(psid){try{await api('/api/resume/'+encodeURIComponent(psid),{method:'POST',body:'{}'});await loadAll()}catch(e){alert(e.message)}}
     function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
     async function addProduct(){
       try{
