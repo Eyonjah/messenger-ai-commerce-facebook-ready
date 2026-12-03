@@ -64,9 +64,41 @@ async function makeProductPoster(product, sourceImage) {
     .png()
     .toBuffer();
 }
+
+async function generateGeminiImagePoster(product, sourceImage) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY tsy voapetraka. Ilaina ny Gemini Image API mba hamoronana affiche tena IA.');
+  const metadata = await sharp(sourceImage).metadata();
+  const mimeType = metadata.format === 'jpeg' ? 'image/jpeg' : metadata.format === 'webp' ? 'image/webp' : 'image/png';
+  const prompt = `Create a premium, photorealistic Facebook product advertisement background using the attached product photo as the exact product reference. Preserve the product's real shape, design, color, logo, material, proportions and all identifying details. Do not invent accessories or change the product. Place it attractively in a modern commercial studio scene with beautiful lighting and a fresh visual style. Leave clear negative space in the lower 22 percent for a text banner. Do not include any words, letters, numbers, logos, watermarks, prices, discounts or fake claims. Portrait 4:5 composition.`;
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json', 'Api-Revision': '2026-05-20' },
+    body: JSON.stringify({
+      model: process.env.GEMINI_IMAGE_MODEL || 'gemini-nano-banana-2.1',
+      input: [
+        { type: 'text', text: prompt },
+        { type: 'image', mime_type: mimeType, data: sourceImage.toString('base64') }
+      ],
+      response_format: { type: 'image', mime_type: 'image/png', aspect_ratio: '4:5', image_size: '1K' }
+    }),
+    signal: AbortSignal.timeout(120000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error?.message || `Gemini Image API error HTTP ${response.status}`);
+  const encoded = data.output_image?.data || data.output?.find?.(part => part.type === 'image')?.data;
+  if (!encoded) throw new Error('Tsy namerina sary ny Gemini Image API. Hamarino ny GEMINI_IMAGE_MODEL sy ny fidirana API.');
+  const generated = Buffer.from(encoded, 'base64');
+  const price = Number(product.price_display);
+  const title = xml(String(product.name || 'Produit').slice(0, 54));
+  const priceText = xml(`${Number.isFinite(price) ? price.toLocaleString('fr-FR') : '0'} Ar`);
+  const overlay = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="banner" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#111827"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs><rect x="0" y="1040" width="1080" height="310" fill="url(#banner)" opacity=".94"/><text x="64" y="1110" font-family="Arial,sans-serif" font-size="34" font-weight="700" fill="#dbeafe">${title}</text><text x="64" y="1220" font-family="Arial,sans-serif" font-size="68" font-weight="700" fill="#ffffff">${priceText}</text><text x="1015" y="1285" text-anchor="end" font-family="Arial,sans-serif" font-size="26" font-weight="700" fill="#bfdbfe">COMMANDER</text></svg>`);
+  return sharp(generated).resize(1080, 1350, { fit: 'cover' }).composite([{ input: overlay }]).png().toBuffer();
+}
+
 async function generatePoster(product) {
   const sourceImage = await readProductImage(product.image_url);
-  const finalPng = await makeProductPoster(product, sourceImage);
+  const finalPng = await generateGeminiImagePoster(product, sourceImage);
   const uploaded = await uploadBuffer(finalPng, 'messenger-commerce/posters');
   const saved = await query(
     'INSERT INTO poster_assets (product_id,title,public_id,image_url,created_at,expires_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP,DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 DAY))',
