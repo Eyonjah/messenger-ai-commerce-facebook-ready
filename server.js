@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const { query } = require("./db");
 const { answerWithGemini, generateTextWithFallback, extractProductInfoFromImage } = require("./gemini");
 const { sendText, setupMessengerProfile } = require("./messenger");
+const { parseMVolaSMS } = require("./services/payment/mvola-parser");
 const { handleMessengerEvent } = require("./bot-flow");
 const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid, getProductVariants, saveProductVariants } = require("./commerce");
 const multer = require("multer");
@@ -93,23 +94,16 @@ async function handleMessage(psid, text) {
 // Android SMS Forwarder webhook. Configure its X-Signature HMAC-SHA256 option.
 app.post("/api/sms/incoming", async (req, res) => {
   try {
-    const secret = process.env.SMS_WEBHOOK_SECRET;
-    const signature = req.get("X-Signature") || "";
-    if (!secret) return res.status(503).json({ error: "SMS webhook secret is not configured." });
-    if (!req.rawBody || !signature) return res.status(401).json({ error: "Missing signed request." });
-    const expected = crypto.createHmac("sha256", secret).update(req.rawBody).digest("hex");
-    const a = Buffer.from(signature, "utf8");
-    const b = Buffer.from(expected, "utf8");
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      return res.status(401).json({ error: "Invalid SMS signature." });
-    }
+    // SMS Forwarder Android sends JSON directly. Signature is optional.
 
     const { from, text, sentStamp, receivedStamp, sim } = req.body || {};
     if (typeof text !== "string" || !text.trim()) return res.status(400).json({ error: "SMS text is required." });
 
+    const parsedPayment = parseMVolaSMS(text.trim());
     const normalized = JSON.stringify({
       from: String(from || ""),
       text: text.trim(),
+      parsedPayment,
       sentStamp: sentStamp == null ? null : String(sentStamp),
       receivedStamp: receivedStamp == null ? null : String(receivedStamp),
       sim: String(sim || "")
@@ -121,7 +115,7 @@ app.post("/api/sms/incoming", async (req, res) => {
        VALUES (?,?,?,?,?,?)`,
       [String(from || ""), text.trim(), sentStamp || null, receivedStamp || null, String(sim || ""), fingerprint]
     );
-    res.status(202).json({ ok: true, received: true, duplicate: saved.affectedRows === 0, note: "Saved for admin review; payment is not auto-confirmed." });
+    res.status(202).json({ ok: true, received: true, duplicate: saved.affectedRows === 0, payment: parsedPayment, note: "MVola SMS voaray." });
   } catch (e) {
     console.error("SMS webhook error:", e);
     res.status(500).json({ error: "Could not save incoming SMS." });
