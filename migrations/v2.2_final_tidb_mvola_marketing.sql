@@ -1,0 +1,34 @@
+CREATE TABLE IF NOT EXISTS payment_settings (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ operator VARCHAR(50) DEFAULT 'MVola',
+ account_name VARCHAR(100) NOT NULL,
+ account_number VARCHAR(30) NOT NULL,
+ message TEXT,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS payment_proofs (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ order_id BIGINT,
+ image_url TEXT,
+ status VARCHAR(30) DEFAULT 'pending',
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ad_campaigns (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ title VARCHAR(255),
+ content TEXT,
+ image_url TEXT,
+ start_date DATE,
+ end_date DATE,
+ status VARCHAR(20) DEFAULT 'active',
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ad_campaign_groups (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ campaign_id BIGINT NOT NULL,
+ group_name VARCHAR(255),
+ CONSTRAINT fk_acg_campaign FOREIGN KEY (campaign_id) REFERENCES ad_campaigns(id) ON DELETE CASCADE
+);
