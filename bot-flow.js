@@ -1,7 +1,15 @@
 const { query } = require('./db');
+const PAYMENT_ACCOUNT = require('./services/payment/payment-account');
 const { answerWithGemini, analyzeImageWithFallback } = require('./gemini');
 const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
 const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
+
+async function notifyAdmin(text, imageUrl = '') {
+  const adminPsid = process.env.ADMIN_MESSENGER_PSID;
+  if (!adminPsid) { console.warn('[ORDER] ADMIN_MESSENGER_PSID not configured'); return; }
+  await sendText(adminPsid, text);
+  if (imageUrl) await sendImage(adminPsid, imageUrl);
+}
 
 const HANDOVER_TIMEOUT_MS = 15 * 60 * 1000;
 const PICKUP_ADDRESS = 'Tanambao Fianarantsoa - Fiangonana katolika';
@@ -229,13 +237,31 @@ async function showDeliveryFees(psid, forCheckout = false) {
   const rateLines = rates.map(r => `• ${r.area}: ${Number(r.fee).toLocaleString('fr-FR')} Ar`).join('\n');
   await sendQuickReplies(psid, `Frais livraison voasoratra:\n${rateLines}\n\n${forCheckout ? 'Safidio ny faritra handefasana ny commande:' : 'Safidio ny faritra raha hijery ny tarif:'}`, rates.map(r => ({ title: r.area, payload: `AREA|${r.id}|${forCheckout ? 1 : 0}` })));
 }
-async function showCartAfterOrder(psid) { return mainMenu(psid, 'Misaotra! Voaray ny commande. Afaka miverina mijery catalogue ianao rehefa ilaina.'); }
+async function showCartAfterOrder(psid) { return mainMenu(psid, 'Mbola miandry ny fanamarinana ny paiement ny commande-nao.'); }
 async function startCheckout(psid) {
   const cart = await getCart(psid);
   if (!cart.length) return sendText(psid, 'Foana ny panier-nao. Misafidiana produit aloha.');
-  await sendQuickReplies(psid, `Ahoana no handraisanao ny commande?\n📍 Retrait: ${PICKUP_ADDRESS} — Tel: ${PICKUP_PHONE}`, [
-    { title: 'Livraison', payload: 'DELIVERY' }, { title: 'Retrait / Pickup', payload: 'PICKUP' }
-  ]);
+  const rows = await query('SELECT full_name,phone FROM customers WHERE psid=?', [psid]);
+  const customer = rows[0] || {};
+  const context = { checkout: true };
+  if (!customer.full_name) {
+    await saveConversation(psid, { state: 'checkout_name', context });
+    return sendText(psid, 'Mba soraty ny anarana feno handraisana ny commande.');
+  }
+  if (!customer.phone) {
+    await saveConversation(psid, { state: 'checkout_phone', context });
+    return sendText(psid, 'Soraty ny numéro téléphone azo antsoina.');
+  }
+  return createOrderForPayment(psid, customer.full_name, customer.phone);
+}
+async function createOrderForPayment(psid, fullName, phone) {
+  try {
+    const order = await createPendingOrder(psid, 'delivery', '', 0);
+    await saveConversation(psid, { state: 'payment_reference', context: { orderCode: order.code } });
+    const lines = order.items.map(i => `• ${i.name} ×${i.quantity}: ${(Number(i.unit_price || i.price_display) * Number(i.quantity)).toLocaleString('fr-FR')} Ar`).join('\\n');
+    await sendText(psid, `🧾 Récapitulatif commande ${order.code}\\n${lines}\\nSous-total: ${order.subtotal.toLocaleString('fr-FR')} Ar\\n\\n💳 Mandoa amin'ny MVola: ${PAYMENT_ACCOUNT.number} (${PAYMENT_ACCOUNT.name}). Rehefa vita dia soraty eto ny référence transaction.\\n⚠️ Tsy mbola voaray ho commande confirmée izany raha tsy voamarina ny paiement. Tsy mbola mila misafidy livraison/retrait na manome adresse ianao.`);
+    return notifyAdmin(`🆕 COMMANDE MIANDRY PAIEMENT\\nCode: ${order.code}\\nClient: ${fullName} (${phone})\\nTotal produit: ${order.subtotal.toLocaleString('fr-FR')} Ar\\nMiandry paiement sy vérification.`);
+  } catch (e) { return sendText(psid, e.message); }
 }
 async function handlePayload(psid, payload, text = '') {
   const convo = await getConversation(psid);
@@ -261,22 +287,27 @@ async function handlePayload(psid, payload, text = '') {
   if (payload === 'CLEAR_CART') { await clearCart(psid); await sendText(psid, 'Voafafa ny panier.'); return mainMenu(psid); }
   if (payload === 'CHECKOUT') return startCheckout(psid);
   if (payload === 'DELIVERY_FEES') return showDeliveryFees(psid, false);
-  if (payload === 'DELIVERY') return showDeliveryFees(psid, true);
+  if (payload === 'DELIVERY') {
+    const context = parseContext(convo);
+    if (!context.orderCode || convo.state !== 'fulfillment_choice') return sendText(psid, 'Safidy livraison dia azo atao rehefa voamarina aloha ny paiement.');
+    return showDeliveryFees(psid, true);
+  }
   if (payload === 'PICKUP') {
-    await sendText(psid, `📍 Toerana fakana commande: ${PICKUP_ADDRESS}\nTel: ${PICKUP_PHONE}`);
-    const profile = await query('SELECT full_name,phone FROM customers WHERE psid=?', [psid]);
-    const customer = profile[0] || {};
-    const context = { deliveryType: 'pickup', area: '', fee: 0, fullName: customer.full_name || '' };
-    if (customer.full_name && customer.phone) {
-      try {
-        const order = await createPendingOrder(psid, 'pickup', 'Retrait / Pickup', 0);
-        await saveConversation(psid, { state: 'chat', context: {} });
-        await sendText(psid, `Voaray ny commande ${order.code}.\nToerana fakana: ${PICKUP_ADDRESS}\nTel: ${PICKUP_PHONE}\nClient: ${customer.full_name} (${customer.phone}).\nTotal: ${order.total.toLocaleString('fr-FR')} Ar.\nStatut: EN ATTENTE DE PAIEMENT. Ny admin ihany no manamarina ny paiement.`);
-        return showCartAfterOrder(psid);
-      } catch (e) { return sendText(psid, e.message); }
-    }
-    await saveConversation(psid, { state: customer.full_name ? 'checkout_phone' : 'checkout_name', context });
-    return sendText(psid, customer.full_name ? 'Soraty ny numéro téléphone azo antsoina.' : 'Mba soraty ny anarana feno handraisana ny commande.');
+    const context = parseContext(convo);
+    if (!context.orderCode || convo.state !== 'fulfillment_choice') return sendText(psid, 'Safidy retrait dia azo atao rehefa voamarina aloha ny paiement.');
+    await query("UPDATE orders SET delivery_type='pickup',delivery_address=?,delivery_fee=0,status='preparing' WHERE order_code=? AND status='paid'", [`Retrait: ${PICKUP_ADDRESS}`, context.orderCode]);
+    const orders = await query('SELECT id,customer_name,phone,subtotal,total FROM orders WHERE order_code=?', [context.orderCode]);
+    if (!orders.length) return sendText(psid, 'Tsy hita ilay commande na mbola tsy voamarina ny paiement.');
+    const items = await query('SELECT oi.product_name,oi.quantity,oi.unit_price,oi.variant_attributes,p.image_url FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?', [orders[0].id]);
+    await saveConversation(psid, { state: 'chat', context: {} });
+    await sendText(psid, `✅ Voamarina ny paiement ary voaray ny commande ${context.orderCode}.\\n📍 Retrait: ${PICKUP_ADDRESS}\\nTel: ${PICKUP_PHONE}\\nHifandray aminao izahay.`);
+    const details = items.map(i => {
+      const attrs = i.variant_attributes ? (typeof i.variant_attributes === 'string' ? JSON.parse(i.variant_attributes) : i.variant_attributes) : {};
+      const variantText = Object.entries(attrs).map(([k, v]) => `${k}: ${v}`).join(' • ');
+      return `• ${i.product_name} ×${i.quantity}${variantText ? ` (${variantText})` : ''} — ${(Number(i.unit_price)*i.quantity).toLocaleString('fr-FR')} Ar`;
+    }).join('\\n');
+    await notifyAdmin(`✅ COMMANDE CONFIRMÉE – RETRAIT\\nCode: ${context.orderCode}\\nClient: ${orders[0].customer_name}\\nTél: ${orders[0].phone}\\n${details}\\nTotal: ${Number(orders[0].subtotal).toLocaleString('fr-FR')} Ar\\nRetrait: ${PICKUP_ADDRESS}`, items[0]?.image_url || '');
+    return mainMenu(psid, 'Voaray ny safidinao. Hifandray aminao ny admin.');
   }
   if (payload.startsWith('PRODUCT|')) return askVariant(psid, Number(payload.split('|')[1]), {}, false);
   if (payload.startsWith('PHOTOS|')) {
@@ -331,16 +362,13 @@ async function handlePayload(psid, payload, text = '') {
     const [, rawId, checkoutFlag] = payload.split('|');
     const rows = await query('SELECT id,area,fee FROM delivery_rates WHERE id=? AND is_active=1', [Number(rawId)]);
     if (!rows.length) return sendText(psid, 'Tsy hita intsony io faritra io.');
-    if (checkoutFlag !== '1') { await sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar.`); return mainMenu(psid); }
-    const profile = await query('SELECT full_name,phone FROM customers WHERE psid=?', [psid]);
-    const customer = profile[0] || {};
-    const context = { deliveryType: 'delivery', area: rows[0].area, fee: Number(rows[0].fee), fullName: customer.full_name || '' };
-    if (customer.full_name && customer.phone) {
-      await saveConversation(psid, { state: 'checkout_address', context });
-      return sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar. Adresse voatahiry teo aloha: ${customer.delivery_address || 'tsy mbola misy'}. Soraty ny adresse exacte handefasana ity commande ity.`);
+    const context = parseContext(convo);
+    if (checkoutFlag !== '1' || convo.state !== 'fulfillment_choice' || !context.orderCode) {
+      await sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar.`);
+      return mainMenu(psid);
     }
-    await saveConversation(psid, { state: customer.full_name ? 'checkout_phone' : 'checkout_name', context });
-    return sendText(psid, customer.full_name ? `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar. Soraty ny numéro téléphone azo antsoina.` : `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar. Mba soraty ny anarana feno an'ny mpandray.`);
+    await saveConversation(psid, { state: 'checkout_address', context: { ...context, area: rows[0].area, fee: Number(rows[0].fee) } });
+    return sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar. Soraty izao ny adresse exacte de livraison (trano/fokontany, quartier, commune ary repère).`);
   }
   return sendText(psid, 'Tsy azoko ilay safidy. Andramo indray ny menu.');
 }
@@ -371,30 +399,40 @@ async function handleText(psid, text) {
     return sendText(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).');
   }
   if (convo.state === 'checkout_phone') {
-    const phone = message.replace(/[\s-]/g, '');
-    if (!/^\+?\d{9,15}$/.test(phone)) return sendText(psid, 'Numéro téléphone tsy mety. Avereno azafady (oh: 0341234567).');
+    const phone = message.replace(/[\\s-]/g, '');
+    if (!/^\\+?\\d{9,15}$/.test(phone)) return sendText(psid, 'Numéro téléphone tsy mety. Avereno azafady (oh: 0341234567).');
     await query('UPDATE customers SET phone=? WHERE psid=?', [phone, psid]);
-    if (context.deliveryType === 'pickup') {
-      try {
-        const order = await createPendingOrder(psid, 'pickup', 'Retrait / Pickup', 0);
-        await saveConversation(psid, { state: 'chat', context: {} });
-        await sendText(psid, `Voaray ny commande ${order.code}.\nToerana fakana: ${PICKUP_ADDRESS}\nTel: ${PICKUP_PHONE}\nClient: ${context.fullName} (${phone}).\nTotal: ${order.total.toLocaleString('fr-FR')} Ar.\nStatut: EN ATTENTE DE PAIEMENT. Ny admin ihany no manamarina ny paiement.`);
-        return showCartAfterOrder(psid);
-      } catch (e) { return sendText(psid, e.message); }
-    }
-    await saveConversation(psid, { state: 'checkout_address', context });
-    return sendText(psid, 'Soraty ny adresse exacte de livraison: trano/fokontany, quartier, commune, repère na toerana akaiky.');
+    const rows = await query('SELECT full_name FROM customers WHERE psid=?', [psid]);
+    return createOrderForPayment(psid, rows[0]?.full_name || context.fullName || '', phone);
+  }
+  if (convo.state === 'payment_reference') {
+    if (message.length < 4) return sendText(psid, 'Ampidiro azafady ny référence transaction MVola.');
+    const rows = await query('SELECT id,customer_name,phone,total FROM orders WHERE order_code=? AND psid=? AND status=?', [context.orderCode, psid, 'pending_payment']);
+    if (!rows.length) return sendText(psid, 'Tsy misy commande miandry paiement mifanaraka amin’io. Mifandraisa amin’ny admin.');
+    await query('UPDATE orders SET payment_note=? WHERE id=?', [message, rows[0].id]);
+    await saveConversation(psid, { state: 'chat', context: {} });
+    await sendText(psid, `📩 Voaray ny référence ${message}. Miandry vérification admin ny paiement. Tsy mbola confirmée ny commande. Hampandrenesina ianao rehefa voamarina.`);
+    await notifyAdmin(`💳 PAIEMENT À VÉRIFIER\\nCommande: ${context.orderCode}\\nClient: ${rows[0].customer_name}\\nTél: ${rows[0].phone}\\nMontant: ${Number(rows[0].total).toLocaleString('fr-FR')} Ar\\nRéférence fournie: ${message}\\nHamarino ao amin'ny compte MVola alohan'ny hanindriana Confirmer.`);
+    return;
   }
   if (convo.state === 'checkout_address') {
     const address = message.trim();
     if (address.length < 8) return sendText(psid, 'Mbola fohy loatra ny adresse. Ampidiro ny trano, fokontany/quartier, commune ary repère akaiky.');
-    try {
-      await query('UPDATE customers SET delivery_address=? WHERE psid=?', [address, psid]);
-      const order = await createPendingOrder(psid, 'delivery', `${context.area}: ${address}`, Number(context.fee || 0));
-      await saveConversation(psid, { state: 'chat', context: {} });
-      await sendText(psid, `Voaray ny commande ${order.code}. Client: ${context.fullName}. Frais livraison: ${order.fee.toLocaleString('fr-FR')} Ar. Total: ${order.total.toLocaleString('fr-FR')} Ar. Statut: EN ATTENTE DE PAIEMENT. Ny admin ihany no manamarina ny paiement.`);
-      return mainMenu(psid);
-    } catch (e) { return sendText(psid, e.message); }
+    const fee = Number(context.fee || 0);
+    const orders = await query('SELECT id,customer_name,phone,subtotal FROM orders WHERE order_code=? AND psid=? AND status=?', [context.orderCode, psid, 'paid']);
+    if (!orders.length) return sendText(psid, 'Tsy mbola voamarina ny paiement. Tsy azo faritana ny livraison.');
+    await query("UPDATE orders SET delivery_type='delivery',delivery_address=?,delivery_fee=?,total=subtotal+?,status='preparing' WHERE id=?", [`${context.area}: ${address}`, fee, fee, orders[0].id]);
+    const items = await query('SELECT oi.product_name,oi.quantity,oi.unit_price,oi.variant_attributes,p.image_url FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?', [orders[0].id]);
+    const total = Number(orders[0].subtotal) + fee;
+    await saveConversation(psid, { state: 'chat', context: {} });
+    await sendText(psid, `✅ Voamarina ny paiement ary voaray ny commande ${context.orderCode}.\\nLivraison: ${context.area}\\nFrais livraison: ${fee.toLocaleString('fr-FR')} Ar\\nTotal: ${total.toLocaleString('fr-FR')} Ar. Hifandray aminao izahay.`);
+    const details = items.map(i => {
+      const attrs = i.variant_attributes ? (typeof i.variant_attributes === 'string' ? JSON.parse(i.variant_attributes) : i.variant_attributes) : {};
+      const variantText = Object.entries(attrs).map(([k, v]) => `${k}: ${v}`).join(' • ');
+      return `• ${i.product_name} ×${i.quantity}${variantText ? ` (${variantText})` : ''} — ${(Number(i.unit_price)*i.quantity).toLocaleString('fr-FR')} Ar`;
+    }).join('\\n');
+    await notifyAdmin(`✅ COMMANDE CONFIRMÉE – LIVRAISON\\nCode: ${context.orderCode}\\nClient: ${orders[0].customer_name}\\nTél: ${orders[0].phone}\\n${details}\\nAdresse: ${context.area}: ${address}\\nFrais livraison: ${fee.toLocaleString('fr-FR')} Ar\\nTotal: ${total.toLocaleString('fr-FR')} Ar`, items[0]?.image_url || '');
+    return mainMenu(psid, 'Voaray ny commande. Misaotra!');
   }
   if (convo.state === 'search_product') {
     await saveConversation(psid, { state: 'chat', context: {} });
@@ -509,6 +547,15 @@ async function handleMessengerEvent(psid, event) {
   if (quickPayload) return handlePayload(psid, String(quickPayload), event.message?.text || '');
   if (event.message?.attachments?.length) {
     const attachment = event.message.attachments[0];
+    if (attachment.type === 'image' && attachment.payload?.url && currentConversation.state === 'payment_reference') {
+      const paymentContext = parseContext(currentConversation);
+      const rows = await query('SELECT id,customer_name,phone,total FROM orders WHERE order_code=? AND psid=? AND status=?', [paymentContext.orderCode, psid, 'pending_payment']);
+      if (!rows.length) return sendText(psid, 'Tsy nahita commande miandry paiement. Mifandraisa amin’ny admin.');
+      await query('UPDATE orders SET payment_note=? WHERE id=?', [`Preuve image: ${attachment.payload.url}`, rows[0].id]);
+      await saveConversation(psid, { state: 'chat', context: {} });
+      await sendText(psid, '📩 Voaray ny preuve de paiement. Miandry vérification admin ny commande. Hampandrenesina ianao rehefa voamarina.');
+      return notifyAdmin(`💳 PREUVE DE PAIEMENT À VÉRIFIER\\nCommande: ${paymentContext.orderCode}\\nClient: ${rows[0].customer_name}\\nTél: ${rows[0].phone}\\nMontant: ${Number(rows[0].total).toLocaleString('fr-FR')} Ar\\nHamarino ao amin'ny compte MVola alohan'ny hanindriana Confirmer.`, attachment.payload.url);
+    }
     if (attachment.type === 'image' && attachment.payload?.url) {
       try {
         const products = await listProducts();
@@ -534,4 +581,14 @@ async function handleMessengerEvent(psid, event) {
   if (event.message?.text) return handleText(psid, event.message.text);
   return mainMenu(psid);
 }
-module.exports = { handleMessengerEvent, mainMenu, getConversation, saveConversation, HANDOVER_TIMEOUT_MS };
+async function notifyCustomerPaymentVerified(orderCode) {
+  const rows = await query('SELECT psid FROM orders WHERE order_code=? AND status=?', [orderCode, 'paid']);
+  if (!rows.length) return;
+  const psid = rows[0].psid;
+  await saveConversation(psid, { state: 'fulfillment_choice', context: { orderCode } });
+  await sendQuickReplies(psid, `✅ Voamarina ny paiement amin'ny commande ${orderCode}. Safidio izao ny fomba handraisana azy:`, [
+    { title: '🚚 Livraison', payload: 'DELIVERY' },
+    { title: '📍 Retrait', payload: 'PICKUP' }
+  ]);
+}
+module.exports = { handleMessengerEvent, mainMenu, getConversation, saveConversation, notifyCustomerPaymentVerified, HANDOVER_TIMEOUT_MS };
