@@ -193,3 +193,18 @@ Ao amin'ny Meta Developers:
 4. Andramo commentaire vaovao amin'ny Page rehefa voamarina ny webhook sy ny permissions.
 
 Fanamarihana: Meta no mamaritra ny fahafahan'ny Page mandefa private reply amin'ny commentaire sy ny fepetra/fe-potoana. Raha tsy eken'ny Meta ny private reply dia ho hita ao amin'ny Render Logs ny `PAGE COMMENT AUTO REPLY ERROR`. Tsy manao auto reply amin'ny commentaire taloha ny bot, ary tsy mamaly ny commentaire nosoratan'ny Page tenany.
+
+
+## Fanovana workflow commande sy paiement (v2.3)
+
+- Ny client dia mamita ny choix produit/variante/quantité, avy eo mametraka anarana sy téléphone.
+- Mamorona commande `pending_payment` ny bot ary mangataka référence MVola na capture d'écran.
+- Ny admin no manamarina ny tena fidiran'ny vola ao amin'ny compte MVola ary manindry **Confirmer paiement** ao amin'ny interface admin.
+- Rehefa voamarina vao mahazo safidy Livraison / Retrait ny client.
+- Raha livraison: mifidy faritra, mahita frais, avy eo manome adresse. Raha retrait: ampiasaina ny toerana retrait voafaritra.
+- Rehefa vita ireo dia mandefa notification Messenger any amin'ny admin miaraka amin'ny code, client, téléphone, entana, quantité, variante, total, mode de réception, adresse/frais ary sarin'ny produit.
+
+### Configuration fanampiny
+Ampidiro ao amin'ny `.env` ny `ADMIN_MESSENGER_PSID` (PSID an'ilay kaonty admin izay handray ny notification Messenger). Tsy maintsy efa nandefa message tamin'ny Page ilay admin mba hahazoana ny PSID. Ny laharana MVola sy anaran'ny kaonty dia alaina ao amin'ny `services/payment/payment-account.js`.
+
+**Fanamarihana:** ny référence na sary alefan'ny client dia porofo hojerena fotsiny; tsy manamarina paiement ho azy. Ny admin dia tsy maintsy manamarina ny transaction ao amin'ny compte MVola alohan'ny hanindriana Confirmer paiement.
