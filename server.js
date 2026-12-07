@@ -6,7 +6,7 @@ const { query } = require("./db");
 const { answerWithGemini, generateTextWithFallback, extractProductInfoFromImage } = require("./gemini");
 const { sendText, setupMessengerProfile } = require("./messenger");
 const { parseMVolaSMS } = require("./services/payment/mvola-parser");
-const { handleMessengerEvent, notifyCustomerPaymentVerified } = require("./bot-flow");
+const { handleMessengerEvent } = require("./bot-flow");
 const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid, getProductVariants, saveProductVariants } = require("./commerce");
 const multer = require("multer");
 const { cloudReady, uploadBuffer, generatePoster, cleanupExpiredPosters } = require("./poster");
@@ -624,7 +624,6 @@ app.get("/api/orders", adminOnly, async (req, res) => {
 });
 app.post("/api/orders/:code/mark-paid", adminOnly, async (req, res) => {
   const result = await markOrderPaid(req.params.code);
-  await notifyCustomerPaymentVerified(req.params.code);
   const deletionResults = [];
   for (const item of result.zeroStockPosts) {
     try {
@@ -635,7 +634,7 @@ app.post("/api/orders/:code/mark-paid", adminOnly, async (req, res) => {
       deletionResults.push({ postId: item.postId, deleted: response.ok, data });
     } catch (e) { deletionResults.push({ postId: item.postId, deleted: false, error: e.message }); }
   }
-  res.json({ ok: true, ...result, deletionResults, note: "Paiement vérifié manuellement par admin. Le client reçoit maintenant le choix livraison/retrait." });
+  res.json({ ok: true, ...result, deletionResults, note: "Admin confirmation only; no payment API is connected." });
 });
 app.post("/api/handover/:psid", adminOnly, async (req, res) => {
   await query("INSERT INTO conversations (psid,handover,state,handover_started_at,admin_last_activity_at) VALUES (?,1,'human',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE handover=1,state='human',handover_started_at=CURRENT_TIMESTAMP,admin_last_activity_at=CURRENT_TIMESTAMP", [req.params.psid]);
