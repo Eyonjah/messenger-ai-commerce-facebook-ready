@@ -312,6 +312,7 @@ async function handlePayload(psid, payload, text = '') {
     await query("UPDATE orders SET delivery_type='pickup',delivery_address=? WHERE order_code=? AND status='paid'", [`Retrait / Pickup — ${PICKUP_ADDRESS}`, context.orderCode]);
     await saveConversation(psid, { state: 'chat', context: {} });
     await sendText(psid, `Voamarina ny retrait ho an'ny commande ${context.orderCode}. Toerana: ${PICKUP_ADDRESS}. Tel: ${PICKUP_PHONE}. Homaninay ny commande.`);
+    try { await notifyAdminOrder(context.orderCode); } catch (error) { console.error('[ADMIN ORDER NOTIFY]', error.message); }
     return mainMenu(psid);
   }
   if (payload === 'PICKUP') {
@@ -445,6 +446,7 @@ async function handleText(psid, text) {
     await query("UPDATE orders SET delivery_type='delivery',delivery_address=?,delivery_fee=? WHERE order_code=? AND status='paid'", [`${context.area}: ${message}`, Number(context.fee||0), orderCode]);
     await saveConversation(psid, { state: 'chat', context: {} });
     await sendText(psid, `Voaray ny adresse. Frais livraison: ${Number(context.fee||0).toLocaleString('fr-FR')} Ar. Ny commande ${orderCode} dia efa voaloa ary halamina.`);
+    try { await notifyAdminOrder(orderCode); } catch (error) { console.error('[ADMIN ORDER NOTIFY]', error.message); }
     return mainMenu(psid);
   }
   if (convo.state === 'checkout_name') {
