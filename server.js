@@ -125,11 +125,15 @@ app.post("/api/sms/incoming", async (req, res) => {
           await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
             ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
             [autoMatch.psid, JSON.stringify({ orderCode:autoMatch.orderCode })]);
-          await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
-          await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Ahoana no handraisanao azy?", [
-            { title:"Livraison", payload:"DELIVERY" },
-            { title:"Retrait / Pickup", payload:"PICKUP" }
-          ]);
+          try {
+            await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
+          } catch (messageError) { console.error("Paid confirmation message failed:", messageError); }
+          try {
+            await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Safidio azafady ny fomba handraisanao azy:", [
+              { title:"🚚 Livraison", payload:"DELIVERY" },
+              { title:"📍 Récupération / Pickup", payload:"PICKUP" }
+            ]);
+          } catch (choiceError) { console.error("Fulfillment choice prompt failed:", choiceError); }
         } catch (notifyError) { console.error("Payment confirmation notification failed:", notifyError); }
       }
     }
@@ -142,7 +146,7 @@ app.post("/api/sms/incoming", async (req, res) => {
 
 app.get("/api/payment-sms", adminOnly, async (req, res) => {
   res.json(await query(
-    "SELECT id,sender,message_text,sent_stamp,received_stamp,sim_slot,review_status,linked_order_code,received_at FROM payment_sms ORDER BY received_at DESC LIMIT 100"
+    "SELECT id,sender,message_text,sent_stamp,received_stamp,sim_slot,transaction_reference,review_status,linked_order_code,received_at FROM payment_sms ORDER BY received_at DESC LIMIT 100"
   ));
 });
 
@@ -633,6 +637,8 @@ app.get("/api/orders", adminOnly, async (req, res) => {
     for (const order of orders) {
       order.items = await query("SELECT product_name,quantity,unit_price,variant_id,variant_attributes FROM order_items WHERE order_id=? ORDER BY id", [order.id]);
       order.items = order.items.map(item => ({ ...item, attributes: item.variant_attributes ? (typeof item.variant_attributes === "string" ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {} }));
+      order.payment_evidence = (await query("SELECT evidence_type,image_url,extracted_reference,extracted_amount,review_status,created_at FROM payment_evidence WHERE order_code=? LIMIT 1", [order.order_code]))[0] || null;
+      order.payment_sms = (await query("SELECT transaction_reference,received_at FROM payment_sms WHERE linked_order_code=? AND review_status='auto_paid' LIMIT 1", [order.order_code]))[0] || null;
     }
     res.json(orders);
   } catch (e) {
