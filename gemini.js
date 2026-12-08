@@ -99,52 +99,67 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
   const prompt = `Vakio ho OCR ity capture paiement MVola ity. Esory fotsiny izay tena hita: montant Ar, référence/transaction ID, anaran'ny mpandefa ary numéro mpandefa. Aza mamorona na mameno izay tsy hita. Raha tsy mazava dia null. Avereno JSON fotsiny: {"amount":number|null,"reference":string|null,"payer_name":string|null,"payer_phone":string|null,"uncertain":string[]}. Hafatra miaraka amin'ny sary: ${caption || '-'}`;
   const parsed = new URL(imageUrl);
   if (parsed.protocol !== 'https:') throw new Error('Payment image URL must use HTTPS.');
-  let geminiError = null;
+  let groqError = null;
+  const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error('Cannot download payment screenshot.');
+  const mimeType = (response.headers.get('content-type') || '').split(';')[0];
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw new Error('Payment screenshot must be JPEG, PNG or WEBP.');
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Payment screenshot exceeds 10 MB.');
+  const base64Image = `data:${mimeType};base64,${buffer.toString('base64')}`;
 
-  // Gemini Vision is the primary OCR engine for payment receipts.
+  // Qwen Vision is the primary payment OCR engine. It reads both MVola app
+  // receipts and SMS screenshots; OCR output is evidence only, never payment approval.
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const groqResponse = await fetch(GROQ_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.GROQ_OCR_MODEL || 'qwen/qwen3.8-27b',
+          messages: [{ role: 'user', content: [
+            { type: 'text', text: prompt + '\\n\\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
+            { type: 'image_url', image_url: { url: base64Image } }
+          ] }],
+          temperature: 0,
+          max_tokens: 700
+        }),
+        signal: AbortSignal.timeout(45000)
+      });
+      const data = await groqResponse.json().catch(() => ({}));
+      if (!groqResponse.ok) throw new Error(data.error?.message || `Groq OCR HTTP ${groqResponse.status}`);
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) throw new Error('Groq OCR returned an empty response.');
+      console.log('[PAYMENT OCR] Screenshot read by Qwen Vision.');
+      return String(content).trim();
+    } catch (error) {
+      groqError = error;
+      console.warn('[PAYMENT OCR] Qwen Vision failed; trying Gemini:', error.message);
+    }
+  } else {
+    groqError = new Error('GROQ_API_KEY is not configured.');
+    console.warn('[PAYMENT OCR] GROQ_API_KEY missing; trying Gemini.');
+  }
+
   const ai = getClient();
   if (ai) {
     try {
-      const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
-      if (!response.ok) throw new Error('Cannot download payment screenshot.');
-      const mimeType = (response.headers.get('content-type') || '').split(';')[0];
-      if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) throw new Error('Payment screenshot must be JPEG, PNG or WEBP.');
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Payment screenshot exceeds 10 MB.');
       const result = await generateContentWithRetry(ai, {
         model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-        contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
+        contents: [{ role: 'user', parts: [
+          { text: prompt + '\\n\\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
+          { inlineData: { mimeType, data: buffer.toString('base64') } }
+        ] }]
       });
       if (!result?.text) throw new Error('Gemini OCR returned an empty response.');
-      console.log('[PAYMENT OCR] Receipt read by Gemini Vision.');
+      console.log('[PAYMENT OCR] Screenshot read by Gemini fallback.');
       return result.text.trim();
     } catch (error) {
-      geminiError = error;
-      console.warn('[PAYMENT OCR] Gemini failed; trying Groq Vision:', error.message);
+      console.error('[PAYMENT OCR] Gemini fallback failed:', error.message);
+      throw new Error(`Qwen OCR: ${groqError.message}; Gemini OCR: ${error.message}`);
     }
   }
-
-  if (process.env.GROQ_API_KEY) {
-    try {
-      const response = await fetch(GROQ_URL, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: process.env.GROQ_VISION_MODEL || 'qwen/qwen3-vl-32b-instruct', messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageUrl } }] }], temperature: 0, max_tokens: 500 }),
-        signal: AbortSignal.timeout(45000)
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error?.message || `Groq OCR HTTP ${response.status}`);
-      const content = data.choices?.[0]?.message?.content;
-      if (!content) throw new Error('Groq OCR returned an empty response.');
-      console.log('[PAYMENT OCR] Receipt read by Groq Vision fallback.');
-      return String(content).trim();
-    } catch (error) {
-      console.error('[PAYMENT OCR] Groq fallback failed:', error.message);
-      if (geminiError) throw new Error(`Gemini OCR: ${geminiError.message}; Groq OCR: ${error.message}`);
-      throw error;
-    }
-  }
-  throw geminiError || new Error('No vision provider configured for payment OCR. Add GEMINI_API_KEY or GROQ_API_KEY.');
+  throw groqError || new Error('No vision provider configured for payment OCR. Add GROQ_API_KEY or GEMINI_API_KEY.');
 }
 
 async function analyzeImageWithFallback(imageUrl, products, caption = '') {
