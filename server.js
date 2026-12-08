@@ -151,21 +151,8 @@ app.get("/api/payment-sms", adminOnly, async (req, res) => {
 });
 
 app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
-  const { orderCode } = req.body || {};
-  if (!orderCode) return res.status(400).json({ error: "orderCode is required." });
-  const rows = await query("SELECT * FROM payment_sms WHERE id=?", [req.params.id]);
-  if (!rows.length) return res.status(404).json({ error: "SMS not found." });
-  const sms = rows[0];
-  if (sms.review_status === "linked") return res.status(409).json({ error: "SMS already linked to an order." });
-  // Human must verify the transaction in the operator's official app/account first.
-  const result = await markOrderPaid(orderCode);
-  await query(
-    "UPDATE payment_sms SET review_status='linked',linked_order_code=? WHERE id=?",
-    [orderCode, req.params.id]
-  );
-  res.json({ ok: true, ...result, note: "Admin-confirmed only. Verify the real transaction in the operator account before using this action." });
+  return res.status(410).json({ error: "Manual SMS linking is disabled. MVola SMS matching is automatic and single-use." });
 });
-
 // Improve a product description with AI while preserving only verified facts.
 app.post("/api/products/:id/improve-description", adminOnly, async (req, res) => {
   try {
