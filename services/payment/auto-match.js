@@ -14,9 +14,23 @@ async function autoMatchMVolaPayment(paymentSmsId, parsed) {
   const amount = Number(parsed?.amount);
   const reference = String(parsed?.reference || '').trim().toUpperCase();
   const senderPhone = digits(parsed?.sender_phone);
-  if (!parsed || parsed.operator !== 'MVola' || !Number.isSafeInteger(amount) || amount <= 0 ||
-      !/^[A-Z0-9-]{6,80}$/.test(reference) || (senderPhone && senderPhone.length < 9)) {
-    return { matched: false, reason: 'insufficient_sms_fields' };
+  // Keep strict payment checks, but report the exact missing/invalid field without
+  // exposing the payer's full phone number or any payment credentials.
+  const fieldChecks = {
+    operatorValid: Boolean(parsed && String(parsed.operator || '').trim().toLowerCase() === 'mvola'),
+    amountValid: Number.isSafeInteger(amount) && amount > 0,
+    referenceValid: /^[A-Z0-9-]{6,80}$/.test(reference),
+    senderPhonePresent: Boolean(senderPhone),
+    senderPhoneDigitsLength: senderPhone.length
+  };
+  const invalidFields = [];
+  if (!fieldChecks.operatorValid) invalidFields.push('operator_invalid');
+  if (!fieldChecks.amountValid) invalidFields.push('amount_invalid');
+  if (!fieldChecks.referenceValid) invalidFields.push('reference_invalid');
+  if (senderPhone && senderPhone.length < 9) invalidFields.push('sender_phone_too_short');
+  if (invalidFields.length) {
+    console.warn('[MVOLA MATCH VALIDATION]', { ...fieldChecks, invalidFields });
+    return { matched: false, reason: invalidFields.join(','), fieldChecks };
   }
 
   const smsRows = await query("SELECT id,review_status,linked_order_code,transaction_reference FROM payment_sms WHERE id=? LIMIT 1", [paymentSmsId]);
