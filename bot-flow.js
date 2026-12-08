@@ -254,9 +254,18 @@ async function notifyAdminOrder(orderCode) {
     '\nTéléphone: ' + (order.phone || '-') + '\nMode: ' + order.delivery_type + '\nAdresse: ' + (order.delivery_address || '-') +
     '\nFrais livraison: ' + Number(order.delivery_fee || 0).toLocaleString('fr-FR') + ' Ar\nTotal payé: ' + Number(order.total).toLocaleString('fr-FR') +
     ' Ar\nArticles:\n' + lines;
-  await sendText(adminPsid, detail);
-  const firstImage = items.find(item => /^https:\/\//i.test(String(item.image_url || '')))?.image_url;
-  if (firstImage) await sendImage(adminPsid, firstImage);
+  const claim = await query(`UPDATE orders SET admin_notified_at=CURRENT_TIMESTAMP
+    WHERE order_code=? AND status='paid' AND delivery_type IN ('delivery','pickup')
+      AND delivery_address IS NOT NULL AND delivery_address<>'' AND admin_notified_at IS NULL`, [orderCode]);
+  if (!claim.affectedRows) return;
+  try {
+    await sendText(adminPsid, detail);
+    const firstImage = items.find(item => /^https:\/\//i.test(String(item.image_url || '')))?.image_url;
+    if (firstImage) await sendImage(adminPsid, firstImage);
+  } catch (error) {
+    await query('UPDATE orders SET admin_notified_at=NULL WHERE order_code=?', [orderCode]);
+    throw error;
+  }
 }
 async function startCheckout(psid) {
   const cart = await getCart(psid);
