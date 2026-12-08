@@ -96,7 +96,19 @@ async function generateTextWithFallback(prompt, options = {}) {
 }
 
 async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
-  const prompt = `Vakio ho OCR ity capture paiement MVola ity. Esory fotsiny izay tena hita: montant Ar, référence/transaction ID, anaran'ny mpandefa ary numéro mpandefa. Aza mamorona na mameno izay tsy hita. Raha tsy mazava dia null. Avereno JSON fotsiny: {"amount":number|null,"reference":string|null,"payer_name":string|null,"payer_phone":string|null,"uncertain":string[]}. Hafatra miaraka amin'ny sary: ${caption || '-'}`;
+  const prompt = `Vakio ho OCR ny porofo paiement MVola. Mety ho capture avy amin'ny SMS na avy amin'ny application MVola ilay sary.
+ZAVA-DEHIBE amin'ny reçu application:
+- "Montant" no vola tena nalefa/voaray (transaction principal).
+- Aza raisina ho amount ny "Frais".
+- Aza raisina ho amount ny "Montant Total" raha misy frais; io dia montant + frais, fa tsy vola nalefan'ny mpandefa.
+- Raiso ny "Réf" na "Référence" ho reference transaction.
+- Ny numéro eo ambanin'ny "Envoyé par" no payer_phone; aza maka ny numéro eo ambanin'ny "Reçu par".
+- Esory ny elanelana amin'ny numéro, ohatra "038 45 645 59" => "0384564559".
+Ho an'ny SMS, vakio ny montant Ar, Ref, anaran'ny mpandefa ary numéro mpandefa.
+Aza mamorona na mameno izay tsy hita. Raha tsy mazava dia null.
+Avereno JSON fotsiny: {"amount":number|null,"fees":number|null,"total_amount":number|null,"reference":string|null,"payer_name":string|null,"payer_phone":string|null,"uncertain":string[]}.
+Ny amount dia vola nalefa (champ "Montant"), fa tsy total misy frais.
+Hafatra miaraka amin'ny sary: ${caption || '-'}`;
   const parsed = new URL(imageUrl);
   if (parsed.protocol !== 'https:') throw new Error('Payment image URL must use HTTPS.');
   let groqError = null;
@@ -108,8 +120,6 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
   if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Payment screenshot exceeds 10 MB.');
   const base64Image = `data:${mimeType};base64,${buffer.toString('base64')}`;
 
-  // Qwen Vision is the primary payment OCR engine. It reads both MVola app
-  // receipts and SMS screenshots; OCR output is evidence only, never payment approval.
   if (process.env.GROQ_API_KEY) {
     try {
       const groqResponse = await fetch(GROQ_URL, {
@@ -118,7 +128,7 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
         body: JSON.stringify({
           model: process.env.GROQ_OCR_MODEL || 'qwen/qwen3.8-27b',
           messages: [{ role: 'user', content: [
-            { type: 'text', text: prompt + '\n\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
+            { type: 'text', text: prompt + '\\n\\nJereo manokana ny labels "Montant", "Frais", "Montant Total", "Réf", "Envoyé par", "Reçu par". Aza afangaro ny numéro mpandefa sy mpandray.' },
             { type: 'image_url', image_url: { url: base64Image } }
           ] }],
           temperature: 0,
@@ -147,7 +157,7 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
       const result = await generateContentWithRetry(ai, {
         model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
         contents: [{ role: 'user', parts: [
-          { text: prompt + '\n\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
+          { text: prompt + '\\n\\nJereo manokana ny labels "Montant", "Frais", "Montant Total", "Réf", "Envoyé par", "Reçu par". Aza afangaro ny numéro mpandefa sy mpandray.' },
           { inlineData: { mimeType, data: buffer.toString('base64') } }
         ] }]
       });
