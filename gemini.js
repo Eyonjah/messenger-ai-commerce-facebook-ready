@@ -99,7 +99,31 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
   const prompt = `Vakio ho OCR ity capture paiement MVola ity. Esory fotsiny izay tena hita: montant Ar, référence/transaction ID, anaran'ny mpandefa ary numéro mpandefa. Aza mamorona na mameno izay tsy hita. Raha tsy mazava dia null. Avereno JSON fotsiny: {"amount":number|null,"reference":string|null,"payer_name":string|null,"payer_phone":string|null,"uncertain":string[]}. Hafatra miaraka amin'ny sary: ${caption || '-'}`;
   const parsed = new URL(imageUrl);
   if (parsed.protocol !== 'https:') throw new Error('Payment image URL must use HTTPS.');
-  let groqError = null;
+  let geminiError = null;
+
+  // Gemini Vision is the primary OCR engine for payment receipts.
+  const ai = getClient();
+  if (ai) {
+    try {
+      const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error('Cannot download payment screenshot.');
+      const mimeType = (response.headers.get('content-type') || '').split(';')[0];
+      if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) throw new Error('Payment screenshot must be JPEG, PNG or WEBP.');
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Payment screenshot exceeds 10 MB.');
+      const result = await generateContentWithRetry(ai, {
+        model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+        contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
+      });
+      if (!result?.text) throw new Error('Gemini OCR returned an empty response.');
+      console.log('[PAYMENT OCR] Receipt read by Gemini Vision.');
+      return result.text.trim();
+    } catch (error) {
+      geminiError = error;
+      console.warn('[PAYMENT OCR] Gemini failed; trying Groq Vision:', error.message);
+    }
+  }
+
   if (process.env.GROQ_API_KEY) {
     try {
       const response = await fetch(GROQ_URL, {
@@ -112,23 +136,15 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
       if (!response.ok) throw new Error(data.error?.message || `Groq OCR HTTP ${response.status}`);
       const content = data.choices?.[0]?.message?.content;
       if (!content) throw new Error('Groq OCR returned an empty response.');
+      console.log('[PAYMENT OCR] Receipt read by Groq Vision fallback.');
       return String(content).trim();
-    } catch (error) { groqError = error; console.warn('[PAYMENT OCR] Groq failed; trying Gemini:', error.message); }
+    } catch (error) {
+      console.error('[PAYMENT OCR] Groq fallback failed:', error.message);
+      if (geminiError) throw new Error(`Gemini OCR: ${geminiError.message}; Groq OCR: ${error.message}`);
+      throw error;
+    }
   }
-  const ai = getClient();
-  if (!ai) throw groqError || new Error('No vision provider configured for payment OCR.');
-  const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw new Error('Cannot download payment screenshot.');
-  const mimeType = (response.headers.get('content-type') || '').split(';')[0];
-  if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) throw new Error('Payment screenshot must be JPEG, PNG or WEBP.');
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Payment screenshot exceeds 10 MB.');
-  const result = await generateContentWithRetry(ai, {
-    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-    contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
-  });
-  if (!result?.text) throw new Error('Gemini OCR returned an empty response.');
-  return result.text.trim();
+  throw geminiError || new Error('No vision provider configured for payment OCR. Add GEMINI_API_KEY or GROQ_API_KEY.');
 }
 
 async function analyzeImageWithFallback(imageUrl, products, caption = '') {
