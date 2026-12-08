@@ -359,6 +359,16 @@ async function handlePayload(psid, payload, text = '') {
   if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
     await saveConversation(psid, { handover: true, state: 'human', context: {}, startHandover: true });
+    const adminPsid = process.env.ADMIN_MESSENGER_PSID;
+    if (adminPsid) {
+      try {
+        const customerRows = await query('SELECT full_name,phone FROM customers WHERE psid=? LIMIT 1', [psid]);
+        const customer = customerRows[0] || {};
+        const orderRows = await query('SELECT order_code,status,total FROM orders WHERE psid=? ORDER BY created_at DESC LIMIT 1', [psid]);
+        const latestOrder = orderRows[0];
+        await sendText(adminPsid, `👤 CLIENT MIANGAVY ADMIN HUMAIN\nClient: ${customer.full_name || '-'}\nTéléphone: ${customer.phone || '-'}\nCommande farany: ${latestOrder ? latestOrder.order_code + ' (' + latestOrder.status + ')' : '-'}\nMontant: ${latestOrder ? Number(latestOrder.total || 0).toLocaleString('fr-FR') + ' Ar' : '-'}\nPSID: ${psid}\nSokafy ny resaka ao amin'ny Page Messenger mba hamaliana azy.`);
+      } catch (error) { console.error('[HUMAN HANDOVER] Admin notification failed:', error.message); }
+    }
     return sendButtonTemplate(psid, 'Eny ary, ampitaina amin’ny admin humain ny resakao. Hiato aloha ny valin’ny bot. Raha tsy misy activité admin mandritra ny 15 minitra dia hiverina ho azy izy.', [{ title: 'Hiverina amin’ny bot', payload: 'BOT_RESUME' }]);
   }
   if (payload === 'GET_STARTED' || payload === 'MAIN_MENU') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid); }
