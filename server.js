@@ -523,6 +523,7 @@ app.post("/webhook", async (req, res) => {
       for (const event of (entry.messaging || [])) {
         const psid = event.sender && event.sender.id;
         if (!psid || (event.message && event.message.is_echo) || (!event.message && !event.postback)) continue;
+        console.log("[MESSENGER INBOUND PSID]", { psid: String(psid), pageId: String(entry.id || ""), timestamp: event.timestamp || Date.now() });
         try {
           await handleMessengerEvent(psid, event);
         } catch (eventError) {
