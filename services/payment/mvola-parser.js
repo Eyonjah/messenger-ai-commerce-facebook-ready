@@ -1,16 +1,17 @@
 function parseMVolaSMS(text) {
-  const message = String(text || '');
-  const amount = message.match(/([\d\s]+)\s*Ar/i);
-  const sender = message.match(/recu\s+de\s+(.+?)\s+(03\d{8})/i);
-  const ref = message.match(/Ref\s*(\d+)/i);
-
+  const message = String(text || '').replace(/\u00a0/g, ' ');
+  const amountMatch = message.match(/(?:montant|amount)?\s*[:：]?\s*([\d][\d\s.,]*)\s*(?:Ar|MGA)\b/i);
+  const senderMatch = message.match(/(?:re[cç]u|reception|received)\s+(?:de|from)\s+(.+?)\s+(03\d{8})/i);
+  const phoneMatch = senderMatch ? senderMatch[2] : message.match(/\b(03\d{8})\b/);
+  const refMatch = message.match(/(?:ref(?:erence)?|transaction\s*(?:id|ref))\s*[:#：]?\s*([A-Z0-9-]{6,})/i);
+  const amountText = amountMatch?.[1]?.replace(/[\s.,]/g, '');
+  const amount = amountText && /^\d+$/.test(amountText) ? Number(amountText) : null;
   return {
     operator: 'MVola',
-    amount: amount ? Number(amount[1].replace(/\s/g, '')) : null,
-    sender_name: sender ? sender[1].trim() : null,
-    sender_phone: sender ? sender[2] : null,
-    reference: ref ? ref[1] : null
+    amount: Number.isSafeInteger(amount) ? amount : null,
+    sender_name: senderMatch ? senderMatch[1].trim() : null,
+    sender_phone: phoneMatch ? phoneMatch[1] || phoneMatch[0] : null,
+    reference: refMatch ? refMatch[1].trim() : null
   };
 }
-
 module.exports = { parseMVolaSMS };
