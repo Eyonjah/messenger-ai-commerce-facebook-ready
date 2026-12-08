@@ -95,6 +95,16 @@ async function handleMessage(psid, text) {
 // Android SMS Forwarder webhook. Configure X-Signature HMAC-SHA256 in the app.
 app.post("/api/sms/incoming", async (req, res) => {
   try {
+    const secret = process.env.SMS_WEBHOOK_SECRET;
+    if (secret) {
+      const signature = String(req.get("X-Signature") || req.get("X-Hub-Signature-256") || "").replace(/^sha256=/i, "");
+      const expected = crypto.createHmac("sha256", secret).update(req.rawBody || Buffer.alloc(0)).digest("hex");
+      const actualBuffer = Buffer.from(signature, "hex");
+      const expectedBuffer = Buffer.from(expected, "hex");
+      if (!signature || actualBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(actualBuffer, expectedBuffer)) {
+        return res.status(401).json({ error: "Invalid SMS webhook signature." });
+      }
+    }
     const { from, text, sentStamp, receivedStamp, sim } = req.body || {};
     if (typeof text !== "string" || !text.trim()) return res.status(400).json({ error: "SMS text is required." });
     const parsedPayment = parseMVolaSMS(text.trim());
