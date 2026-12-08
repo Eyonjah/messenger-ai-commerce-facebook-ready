@@ -31,7 +31,7 @@ async function autoMatchMVolaPayment(paymentSmsId, parsed) {
     if (evidence.extracted_reference && String(evidence.extracted_reference).toUpperCase() !== String(parsed.reference).toUpperCase()) {
       return { matched:false, reason:'screenshot_reference_conflicts_with_sms' };
     }
-    if (evidence.extracted_phone && String(evidence.extracted_phone).replace(/\\D/g,'').slice(-9) !== String(parsed.sender_phone).slice(-9)) {
+    if (evidence.extracted_phone && String(evidence.extracted_phone).replace(/\D/g,'').slice(-9) !== String(parsed.sender_phone).slice(-9)) {
       return { matched:false, reason:'screenshot_payer_conflicts_with_sms' };
     }
   }
