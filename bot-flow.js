@@ -270,12 +270,19 @@ async function retryPendingMVolaSms(psid, orderCode) {
   const targets = await query("SELECT o.total,o.created_at,c.phone FROM orders o JOIN customers c ON c.psid=o.psid WHERE o.order_code=? AND o.psid=? AND o.status='pending_payment' LIMIT 1", [orderCode, psid]);
   if (!targets.length) return false;
   const targetPhone = String(targets[0].phone || '').replace(/\D/g,'').slice(-9);
-  const smsRows = await query("SELECT id,parsed_json,received_at FROM payment_sms WHERE review_status='new' ORDER BY received_at DESC LIMIT 50");
+  const smsRows = await query("SELECT id,parsed_json,received_at FROM payment_sms WHERE review_status IN ('new','reviewed') AND linked_order_code IS NULL ORDER BY received_at DESC LIMIT 100");
   for (const sms of smsRows) {
     let parsed = sms.parsed_json;
     try { if (typeof parsed === 'string') parsed = JSON.parse(parsed); } catch { continue; }
     if (!parsed || !parsed.reference || Math.round(Number(parsed.amount)) !== Math.round(Number(targets[0].total))) continue;
-    if (String(parsed.sender_phone || '').replace(/\D/g,'').slice(-9) !== targetPhone) continue;
+    const evidenceRows = await query("SELECT extracted_reference FROM payment_evidence WHERE order_code=? AND psid=? AND review_status='awaiting_sms' LIMIT 1", [orderCode, psid]);
+    if (!evidenceRows.length) continue;
+    const submittedReference = String(evidenceRows[0].extracted_reference || '').trim().toUpperCase();
+    const smsReference = String(parsed.reference || '').trim().toUpperCase();
+    // If the customer supplied a reference (or OCR read one), it must match the actual SMS.
+    if (submittedReference && submittedReference !== smsReference) continue;
+    // If OCR could not read a reference, the matcher requires a unique amount + payer phone.
+    if (!submittedReference && String(parsed.sender_phone || '').replace(/\D/g,'').slice(-9) !== targetPhone) continue;
     if (new Date(sms.received_at).getTime() < new Date(targets[0].created_at).getTime()) continue;
     const result = await autoMatchMVolaPayment(sms.id, parsed);
     if (!result.matched || result.orderCode !== orderCode || result.psid !== psid) continue;
@@ -286,12 +293,13 @@ async function retryPendingMVolaSms(psid, orderCode) {
     catch (error) { console.error('[PAYMENT] Paid confirmation message failed:', error.message); }
     try { await sendQuickReplies(psid, 'Efa voaloa ny commande. Safidio azafady ny fomba handraisanao azy:', [
       { title: '🚚 Livraison', payload: 'DELIVERY' },
-      { title: '📍 Récupération / Pickup', payload: 'PICKUP' }
+      { title: '📍 Récupération', payload: 'PICKUP' }
     ]); } catch (error) { console.error('[PAYMENT] Fulfillment choice prompt failed:', error.message); }
     return true;
   }
   return false;
 }
+
 async function startCheckout(psid) {
   const cart = await getCart(psid);
   if (!cart.length) return sendText(psid, 'Foana ny panier-nao. Misafidiana produit aloha.');
@@ -328,8 +336,25 @@ async function handlePayload(psid, payload, text = '') {
   }
   if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);
   if (payload === 'CANCEL_STEP') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid, 'Nofoanana ilay dingana.'); }
-  if (payload === 'PAYMENT_HELP') return sendQuickReplies(psid, 'Alefaso eto ny capture MVola na safidio Référence raha hanoratra ny référence. Porofo iray ihany no ekena.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
-  if (payload === 'PAYMENT_REFERENCE') { await saveConversation(psid, { state: 'waiting_payment', context: parseContext(convo) }); return sendQuickReplies(psid, 'Soraty eto ny référence MVola. Aza mandefa capture miaraka aminy.', [{ title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]); }
+  if (payload === 'PAYMENT_HELP') return sendQuickReplies(psid, 'Alefaso eto ny capture MVola na safidio Référence raha hanoratra ny référence. Porofo iray ihany no ekena. Raha tsy mifanaraka ny SMS dia afaka mangataka fanamarinana amin’ny admin ianao.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
+  if (payload === 'PAYMENT_REFERENCE') { await saveConversation(psid, { state: 'waiting_payment', context: parseContext(convo) }); return sendQuickReplies(psid, 'Soraty eto ny référence MVola. Aza mandefa capture miaraka aminy.', [{ title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }, { title: 'Menu', payload: 'MAIN_MENU' }]); }
+  if (payload === 'PAYMENT_ADMIN_REVIEW') {
+    const paymentContext = parseContext(convo);
+    const orderCode = paymentContext.orderCode;
+    if (!orderCode) return sendText(psid, 'Tsy hitako ny commande miandry paiement. Mifandraisa amin’ny admin azafady.');
+    const rows = await query("SELECT order_code,total,customer_name,phone FROM orders WHERE order_code=? AND psid=? AND status='pending_payment' LIMIT 1", [orderCode, psid]);
+    if (!rows.length) return sendText(psid, 'Tsy misy commande miandry paiement intsony. Raha efa nandoa ianao dia mifandraisa amin’ny admin.');
+    const proof = (await query("SELECT evidence_type,extracted_reference,image_url FROM payment_evidence WHERE order_code=? AND psid=? LIMIT 1", [orderCode, psid]))[0] || {};
+    await saveConversation(psid, { handover: true, state: 'human', context: { ...paymentContext, paymentReview: true }, startHandover: true });
+    const adminPsid = process.env.ADMIN_MESSENGER_PSID;
+    if (adminPsid) {
+      try {
+        await sendText(adminPsid, `🔎 FANAMARINANA PAIEMENT TAKIAN'NY CLIENT\nCommande: ${orderCode}\nClient: ${rows[0].customer_name || '-'}\nTéléphone: ${rows[0].phone || '-'}\nTotal: ${Number(rows[0].total).toLocaleString('fr-FR')} Ar\nPorofo: ${proof.evidence_type || '-'}\nRéférence client/OCR: ${proof.extracted_reference || '-'}\nPSID: ${psid}\nJereo ao amin'ny Dashboard ny SMS sy porofo, dia ampiasao Confirmer manuellement raha voamarina ao amin'ny compte MVola.`);
+        if (proof.image_url) await sendImage(adminPsid, proof.image_url);
+      } catch (error) { console.error('[PAYMENT ADMIN REVIEW] Admin notification failed:', error.message); }
+    }
+    return sendText(psid, 'Efa nalefa hojerena amin’ny admin ny paiement-nao. Hiato aloha ny bot mandra-pamalian’ny admin. Aza mandefa référence na capture fanindroany.');
+  }
   if (payload === 'WHATSAPP_CONTACT') return sendText(psid, 'Afaka mifandray aminay amin’ny WhatsApp ianao: https://wa.me/261344675687 (034 46 756 87).');
   if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
@@ -495,7 +520,7 @@ async function handleText(psid, text) {
     try {
       await query("INSERT INTO payment_evidence (psid,order_code,evidence_type,extracted_reference,review_status) VALUES (?,?,'reference',?,'awaiting_sms')", [psid,pending[0].order_code,reference]);
       if (await retryPendingMVolaSms(psid, pending[0].order_code)) return;
-      return sendText(psid, `Voaray ny référence ${reference} ho an’ny commande ${pending[0].order_code}. Miandry ny SMS MVola tena izy izahay; rehefa mifanaraka dia ho PAYÉ ho azy ny commande.`);
+      return sendQuickReplies(psid, `Voaray ny référence ${reference} ho an’ny commande ${pending[0].order_code}. Miandry ny SMS MVola tena izy izahay; rehefa mifanaraka dia ho PAYÉ ho azy ny commande.`, [{ title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }, { title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') return sendText(psid, 'Efa nampiasaina tamin’ny commande hafa io référence io ka tsy azo ekena intsony.');
       throw error;
@@ -683,7 +708,7 @@ async function handleMessengerEvent(psid, event) {
               evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
           if (await retryPendingMVolaSms(psid, pending[0].order_code)) return;
           const amountText = Number.isFinite(amount)&&amount>0 ? amount.toLocaleString('fr-FR')+' Ar' : 'tsy voavaky mazava';
-          return sendText(psid, `Voaray ny capture iray ho an’ny commande ${pending[0].order_code}. OCR: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy ny capture no manamarina paiement: miandry ny SMS MVola tena izy izahay.`);
+          return sendQuickReplies(psid, `Voaray ny capture iray ho an’ny commande ${pending[0].order_code}. OCR: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy ny capture no manamarina paiement: miandry ny SMS MVola tena izy izahay.`, [{ title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
         } catch (error) {
           console.warn('[PAYMENT OCR] Screenshot reading failed:', error.message);
           if (error.code === 'ER_DUP_ENTRY') return sendText(psid, 'Efa nampiasaina tamin’ny commande hafa io capture na référence io, na efa nandefa porofo ho an’ity commande ity ianao. Tsy azo ampiasaina fanindroany.');
