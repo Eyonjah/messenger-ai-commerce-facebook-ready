@@ -326,7 +326,10 @@ async function handlePayload(psid, payload, text = '') {
     await query('UPDATE customers SET preferred_language=? WHERE psid=?', [language, psid]);
     return mainMenu(psid, language === 'fr' ? 'Langue française enregistrée.' : language === 'en' ? 'English selected.' : 'Voatahiry ny teny Malagasy.');
   }
-  if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);\n  if (payload === 'CANCEL_STEP') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid, 'Nofoanana ilay dingana.'); }\n  if (payload === 'PAYMENT_HELP') return sendQuickReplies(psid, 'Alefaso eto ny capture MVola na safidio Référence raha hanoratra ny référence. Porofo iray ihany no ekena.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Menu', payload: 'MAIN_MENU' }]);\n  if (payload === 'PAYMENT_REFERENCE') { await saveConversation(psid, { state: 'waiting_payment', context: parseContext(convo) }); return sendQuickReplies(psid, 'Soraty eto ny référence MVola. Aza mandefa capture miaraka aminy.', [{ title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]); }
+  if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);
+  if (payload === 'CANCEL_STEP') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid, 'Nofoanana ilay dingana.'); }
+  if (payload === 'PAYMENT_HELP') return sendQuickReplies(psid, 'Alefaso eto ny capture MVola na safidio Référence raha hanoratra ny référence. Porofo iray ihany no ekena.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
+  if (payload === 'PAYMENT_REFERENCE') { await saveConversation(psid, { state: 'waiting_payment', context: parseContext(convo) }); return sendQuickReplies(psid, 'Soraty eto ny référence MVola. Aza mandefa capture miaraka aminy.', [{ title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]); }
   if (payload === 'WHATSAPP_CONTACT') return sendText(psid, 'Afaka mifandray aminay amin’ny WhatsApp ianao: https://wa.me/261344675687 (034 46 756 87).');
   if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
