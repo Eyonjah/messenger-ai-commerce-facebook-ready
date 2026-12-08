@@ -150,6 +150,62 @@ app.get("/api/payment-sms", adminOnly, async (req, res) => {
   ));
 });
 
+app.post("/api/payment-sms/:id/manual-confirm", adminOnly, async (req, res) => {
+  try {
+    const orderCode = String(req.body?.orderCode || '').trim();
+    if (!orderCode) return res.status(400).json({ error: "Order code ilaina." });
+    const smsRows = await query("SELECT id,transaction_reference,parsed_json,review_status,linked_order_code FROM payment_sms WHERE id=? LIMIT 1", [req.params.id]);
+    if (!smsRows.length) return res.status(404).json({ error: "SMS tsy hita." });
+    const sms = smsRows[0];
+    if (sms.linked_order_code || !['new','reviewed'].includes(sms.review_status)) {
+      return res.status(409).json({ error: "Efa nampiasaina na efa voamarina io SMS io." });
+    }
+    let parsed = sms.parsed_json;
+    try { if (typeof parsed === 'string') parsed = JSON.parse(parsed); } catch { parsed = null; }
+    const amount = Number(parsed?.amount);
+    const reference = String(sms.transaction_reference || parsed?.reference || '').trim().toUpperCase();
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !reference) {
+      return res.status(422).json({ error: "Tsy ampy ny montant na référence ao amin'ny SMS. Tsy azo confirmerna." });
+    }
+    const orders = await query("SELECT order_code,psid,total,status FROM orders WHERE order_code=? LIMIT 1", [orderCode]);
+    if (!orders.length) return res.status(404).json({ error: "Commande tsy hita." });
+    const order = orders[0];
+    if (order.status !== 'pending_payment') return res.status(409).json({ error: `Tsy miandry paiement intsony ity commande ity: ${order.status}.` });
+    if (Math.round(Number(order.total)) !== amount) {
+      return res.status(422).json({ error: "Tsy mitovy ny montant SMS sy totalin'ny commande. Tsy azo confirmerna." });
+    }
+    const proofs = await query("SELECT extracted_reference FROM payment_evidence WHERE order_code=? AND psid=? LIMIT 1", [orderCode, order.psid]);
+    if (!proofs.length) return res.status(422).json({ error: "Tsy mbola misy porofo nalefan'ny client ho an'ity commande ity." });
+
+    // Admin explicitly confirms only after checking the real MVola account/transaction.
+    const claim = await query(`UPDATE payment_sms SET review_status='linked',linked_order_code=?,
+      transaction_reference=COALESCE(transaction_reference,?),parsed_json=?
+      WHERE id=? AND review_status IN ('new','reviewed') AND linked_order_code IS NULL`,
+      [orderCode, reference, JSON.stringify(parsed), req.params.id]);
+    if (!claim.affectedRows) return res.status(409).json({ error: "Nisy admin na processus hafa efa nampiasa io SMS io." });
+    try {
+      await markOrderPaid(orderCode);
+      await query("UPDATE payment_evidence SET review_status='matched' WHERE order_code=? AND psid=? AND review_status='awaiting_sms'", [orderCode, order.psid]);
+    } catch (error) {
+      await query("UPDATE payment_sms SET review_status='new',linked_order_code=NULL WHERE id=? AND linked_order_code=? AND review_status='linked'", [req.params.id, orderCode]);
+      throw error;
+    }
+    await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
+      ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
+      [order.psid, JSON.stringify({ orderCode })]);
+    try {
+      await sendText(order.psid, `Voamarina MANUELLEMENT ny paiement MVola ho an'ny commande ${orderCode}. Total: ${amount.toLocaleString('fr-FR')} Ar.`);
+      await sendQuickReplies(order.psid, "Efa voaloa ny commande. Safidio ny fomba handraisanao azy:", [
+        { title: "🚚 Livraison", payload: "DELIVERY" },
+        { title: "📍 Récupération", payload: "PICKUP" }
+      ]);
+    } catch (messageError) { console.error("[MANUAL PAYMENT] Customer notification failed:", messageError); }
+    return res.json({ ok: true, orderCode, smsId: Number(req.params.id), reference, amount, note: "Paiement confirmé manuellement par admin." });
+  } catch (error) {
+    console.error("[MANUAL PAYMENT CONFIRM]", error);
+    return res.status(500).json({ error: error.message || "Tsy nahomby ny confirmation manuelle." });
+  }
+});
 app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
   return res.status(410).json({ error: "Manual SMS linking is disabled. MVola SMS matching is automatic and single-use." });
 });
@@ -625,7 +681,7 @@ app.get("/api/orders", adminOnly, async (req, res) => {
       order.items = await query("SELECT product_name,quantity,unit_price,variant_id,variant_attributes FROM order_items WHERE order_id=? ORDER BY id", [order.id]);
       order.items = order.items.map(item => ({ ...item, attributes: item.variant_attributes ? (typeof item.variant_attributes === "string" ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {} }));
       order.payment_evidence = (await query("SELECT evidence_type,image_url,extracted_reference,extracted_amount,review_status,created_at FROM payment_evidence WHERE order_code=? LIMIT 1", [order.order_code]))[0] || null;
-      order.payment_sms = (await query("SELECT transaction_reference,received_at FROM payment_sms WHERE linked_order_code=? AND review_status='auto_paid' LIMIT 1", [order.order_code]))[0] || null;
+      order.payment_sms = (await query("SELECT transaction_reference,received_at,review_status FROM payment_sms WHERE linked_order_code=? AND review_status IN ('auto_paid','linked') LIMIT 1", [order.order_code]))[0] || null;
     }
     res.json(orders);
   } catch (e) {
