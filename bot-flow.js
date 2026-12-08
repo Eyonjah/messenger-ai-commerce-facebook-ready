@@ -611,25 +611,36 @@ async function handleMessengerEvent(psid, event) {
   if (event.message?.attachments?.length) {
     const attachment = event.message.attachments[0];
     if (attachment.type === 'image' && attachment.payload?.url) {
-      const pending = await query("SELECT order_code,total FROM orders WHERE psid=? AND status='pending_payment' ORDER BY created_at DESC LIMIT 1", [psid]);
-      if (pending.length) {
+      const convo = await getConversation(psid);
+      const paymentContext = parseContext(convo);
+      const pending = await query("SELECT order_code,total FROM orders WHERE order_code=? AND psid=? AND status='pending_payment' LIMIT 1", [paymentContext.orderCode || '', psid]);
+      if (pending.length && convo.state === 'waiting_payment') {
         try {
+          const alreadySubmitted = await query("SELECT id FROM payment_evidence WHERE order_code=? LIMIT 1", [pending[0].order_code]);
+          if (alreadySubmitted.length) return sendText(psid, 'Efa voaray ny porofo iray ho an’ity commande ity. Tsy mila mandefa capture sy référence miaraka; iray ihany no ekena.');
           const raw = await extractPaymentEvidenceFromImage(attachment.payload.url, event.message.text || '');
-          const cleaned = String(raw).replace(/^\`\`\`json\\s*/i, '').replace(/\`\`\`\\s*$/, '').trim();
-          const match = cleaned.match(/\\{[\\s\\S]*\\}/);
+          const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+          const match = cleaned.match(/\{[\s\S]*\}/);
           const evidence = JSON.parse(match ? match[0] : cleaned);
           const amount = Number(evidence.amount);
-          const reference = evidence.reference == null ? null : String(evidence.reference).trim();
+          const reference = evidence.reference == null ? null : String(evidence.reference).trim().toUpperCase();
+          const imageResponse = await fetch(attachment.payload.url);
+          if (!imageResponse.ok) throw new Error('Tsy afaka naka ny capture mba hanamarinana raha efa nampiasaina.');
+          const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
+          if (!imageBuffer.length || imageBuffer.length > 10 * 1024 * 1024) throw new Error('Capture tsy mety na lehibe loatra.');
+          const imageFingerprint = crypto.createHash('sha256').update(imageBuffer).digest('hex');
           await query(`INSERT INTO payment_evidence
-            (psid,order_code,image_url,extracted_amount,extracted_reference,extracted_payer,extracted_phone,raw_json,review_status)
-            VALUES (?,?,?,?,?,?,?,?, 'awaiting_sms')`,
-            [psid,pending[0].order_code,attachment.payload.url,Number.isFinite(amount)&&amount>0?amount:null,
-              reference,evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
+            (psid,order_code,evidence_type,image_url,image_fingerprint,extracted_amount,extracted_reference,extracted_payer,extracted_phone,raw_json,review_status)
+            VALUES (?,?,'capture',?,?,?,?,?,?,?, 'awaiting_sms')`,
+            [psid,pending[0].order_code,attachment.payload.url,imageFingerprint,
+              Number.isFinite(amount)&&amount>0?amount:null,reference,
+              evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
           const amountText = Number.isFinite(amount)&&amount>0 ? amount.toLocaleString('fr-FR')+' Ar' : 'tsy voavaky mazava';
-          return sendText(psid, `Voavaky tamin'ny OCR ny capture: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy manamarina paiement amin'ny capture irery izahay. Miandry ny SMS transaction tena izy avy amin'ny MVola ny système.`);
+          return sendText(psid, `Voaray ny capture iray ho an’ny commande ${pending[0].order_code}. OCR: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy ny capture no manamarina paiement: miandry ny SMS MVola tena izy izahay.`);
         } catch (error) {
           console.warn('[PAYMENT OCR] Screenshot reading failed:', error.message);
-          return sendText(psid, 'Voaray ny capture paiement fa tsy voavaky tsara. Alefaso koa ny référence raha azo atao. Mbola miandry ny SMS transaction MVola ofisialy ny fanamarinana.');
+          if (error.code === 'ER_DUP_ENTRY') return sendText(psid, 'Efa nampiasaina tamin’ny commande hafa io capture na référence io, na efa nandefa porofo ho an’ity commande ity ianao. Tsy azo ampiasaina fanindroany.');
+          return sendText(psid, 'Tsy voatahiry ilay capture. Azonao atao ny misafidy ny référence MVola fa tsy mandefa capture. Porofo iray ihany no ekena isaky ny commande.');
         }
       }
       try {
