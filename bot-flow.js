@@ -267,7 +267,15 @@ async function handlePayload(psid, payload, text = '') {
   if (payload === 'CLEAR_CART') { await clearCart(psid); await sendText(psid, 'Voafafa ny panier.'); return mainMenu(psid); }
   if (payload === 'CHECKOUT') return startCheckout(psid);
   if (payload === 'DELIVERY_FEES') return showDeliveryFees(psid, false);
+  if (payload === 'DELIVERY' && convo.state === 'fulfillment_choice') return showDeliveryFees(psid, true);
   if (payload === 'DELIVERY') return showDeliveryFees(psid, true);
+  if (payload === 'PICKUP' && convo.state === 'fulfillment_choice') {
+    const context = parseContext(convo);
+    await query("UPDATE orders SET delivery_type='pickup',delivery_address=? WHERE order_code=? AND status='paid'", [`Retrait / Pickup — ${PICKUP_ADDRESS}`, context.orderCode]);
+    await saveConversation(psid, { state: 'chat', context: {} });
+    await sendText(psid, `Voamarina ny retrait ho an'ny commande ${context.orderCode}. Toerana: ${PICKUP_ADDRESS}. Tel: ${PICKUP_PHONE}. Homaninay ny commande.`);
+    return mainMenu(psid);
+  }
   if (payload === 'PICKUP') {
     await sendText(psid, `📍 Toerana fakana commande: ${PICKUP_ADDRESS}\nTel: ${PICKUP_PHONE}`);
     const profile = await query('SELECT full_name,phone FROM customers WHERE psid=?', [psid]);
@@ -338,6 +346,11 @@ async function handlePayload(psid, payload, text = '') {
     const rows = await query('SELECT id,area,fee FROM delivery_rates WHERE id=? AND is_active=1', [Number(rawId)]);
     if (!rows.length) return sendText(psid, 'Tsy hita intsony io faritra io.');
     if (checkoutFlag !== '1') { await sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar.`); return mainMenu(psid); }
+    const fulfillmentContext = parseContext(convo);
+    if (convo.state === 'fulfillment_choice' && fulfillmentContext.orderCode) {
+      await saveConversation(psid, { state: 'fulfillment_address', context: { orderCode: fulfillmentContext.orderCode, area: rows[0].area, fee: Number(rows[0].fee) } });
+      return sendText(psid, `Frais livraison ${rows[0].area}: ${Number(rows[0].fee).toLocaleString('fr-FR')} Ar. Soraty ny adresse exacte handefasana ny commande ${fulfillmentContext.orderCode}.`);
+    }
     const profile = await query('SELECT full_name,phone FROM customers WHERE psid=?', [psid]);
     const customer = profile[0] || {};
     const context = { deliveryType: 'delivery', area: rows[0].area, fee: Number(rows[0].fee), fullName: customer.full_name || '' };
@@ -369,6 +382,33 @@ async function handleText(psid, text) {
   if (/admin|humain|responsable/i.test(message)) return handlePayload(psid, 'HUMAN_HANDOVER');
   if (Number(convo.handover) === 1) return; // Silence while the human admin is handling the chat.
   const context = parseContext(convo);
+  if (convo.state === 'prepay_name') {
+    if (message.length < 2) return sendText(psid, 'Ampidiro azafady ny anarana feno.');
+    await query('UPDATE customers SET full_name=? WHERE psid=?', [message, psid]);
+    const rows = await query('SELECT phone FROM customers WHERE psid=?', [psid]);
+    if (!rows[0]?.phone) {
+      await saveConversation(psid, { state: 'prepay_phone', context });
+      return sendText(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).');
+    }
+    return createOrderAndRequestPayment(psid);
+  }
+  if (convo.state === 'prepay_phone') {
+    const phone = message.replace(/[\\s-]/g, '');
+    if (!/^\\+?\\d{9,15}$/.test(phone)) return sendText(psid, 'Numéro téléphone tsy mety. Avereno azafady (oh: 0341234567).');
+    await query('UPDATE customers SET phone=? WHERE psid=?', [phone, psid]);
+    return createOrderAndRequestPayment(psid);
+  }
+  if (convo.state === 'waiting_payment') {
+    return sendText(psid, 'Mbola miandry fanamarinana automatique avy amin’ny SMS MVola ny commande. Alefaso ny capture na référence raha mbola tsy nalefanao.');
+  }
+  if (convo.state === 'fulfillment_address') {
+    if (message.length < 8) return sendText(psid, 'Ampidiro ny adresse exacte: trano/fokontany, quartier, commune ary repère akaiky.');
+    const orderCode = context.orderCode;
+    await query("UPDATE orders SET delivery_type='delivery',delivery_address=?,delivery_fee=? WHERE order_code=? AND status='paid'", [`${context.area}: ${message}`, Number(context.fee||0), orderCode]);
+    await saveConversation(psid, { state: 'chat', context: {} });
+    await sendText(psid, `Voaray ny adresse. Frais livraison: ${Number(context.fee||0).toLocaleString('fr-FR')} Ar. Ny commande ${orderCode} dia efa voaloa ary halamina.`);
+    return mainMenu(psid);
+  }
   if (convo.state === 'checkout_name') {
     const fullName = message.trim();
     if (fullName.length < 2) return sendText(psid, 'Ampidiro azafady ny anarana feno.');
