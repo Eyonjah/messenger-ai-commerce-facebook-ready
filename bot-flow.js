@@ -299,11 +299,11 @@ async function startCheckout(psid) {
   const customer = profile[0] || {};
   if (!customer.full_name) {
     await saveConversation(psid, { state: 'prepay_name', context: { stage: 'prepayment' } });
-    return sendText(psid, 'Hamorona commande aloha isika. Mba soraty ny anarana feno handraisana ny commande.');
+    return sendQuickReplies(psid, 'Hamorona commande aloha isika. Mba soraty ny anarana feno handraisana ny commande.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   }
   if (!customer.phone) {
     await saveConversation(psid, { state: 'prepay_phone', context: { stage: 'prepayment' } });
-    return sendText(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).');
+    return sendQuickReplies(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   }
   return createOrderAndRequestPayment(psid);
 }
@@ -326,14 +326,14 @@ async function handlePayload(psid, payload, text = '') {
     await query('UPDATE customers SET preferred_language=? WHERE psid=?', [language, psid]);
     return mainMenu(psid, language === 'fr' ? 'Langue française enregistrée.' : language === 'en' ? 'English selected.' : 'Voatahiry ny teny Malagasy.');
   }
-  if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);
+  if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);\n  if (payload === 'CANCEL_STEP') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid, 'Nofoanana ilay dingana.'); }\n  if (payload === 'PAYMENT_HELP') return sendQuickReplies(psid, 'Alefaso eto ny capture MVola na safidio Référence raha hanoratra ny référence. Porofo iray ihany no ekena.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Menu', payload: 'MAIN_MENU' }]);\n  if (payload === 'PAYMENT_REFERENCE') { await saveConversation(psid, { state: 'waiting_payment', context: parseContext(convo) }); return sendQuickReplies(psid, 'Soraty eto ny référence MVola. Aza mandefa capture miaraka aminy.', [{ title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]); }
   if (payload === 'WHATSAPP_CONTACT') return sendText(psid, 'Afaka mifandray aminay amin’ny WhatsApp ianao: https://wa.me/261344675687 (034 46 756 87).');
   if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
     await saveConversation(psid, { handover: true, state: 'human', context: {}, startHandover: true });
     return sendButtonTemplate(psid, 'Eny ary, ampitaina amin’ny admin humain ny resakao. Hiato aloha ny valin’ny bot. Raha tsy misy activité admin mandritra ny 15 minitra dia hiverina ho azy izy.', [{ title: 'Hiverina amin’ny bot', payload: 'BOT_RESUME' }]);
   }
-  if (payload === 'GET_STARTED' || payload === 'MAIN_MENU') return mainMenu(psid);
+  if (payload === 'GET_STARTED' || payload === 'MAIN_MENU') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid); }
   if (payload === 'CATALOGUE') return showProducts(psid);
   if (payload === 'SEARCH_PRODUCT') { await saveConversation(psid, { state: 'search_product', context: {} }); return sendText(psid, 'Soraty ny anarana na teny mamaritra ilay produit tadiavinao. Raha misy lien produit dia azonao alefa koa.'); }
   if (payload === 'CART') return showCart(psid);
@@ -457,7 +457,7 @@ async function handleText(psid, text) {
   if (Number(convo.handover) === 1) return; // Silence while the human admin is handling the chat.
   const context = parseContext(convo);
   if (convo.state === 'prepay_name') {
-    if (message.length < 2) return sendText(psid, 'Ampidiro azafady ny anarana feno.');
+    if (message.length < 2) return sendQuickReplies(psid, 'Ampidiro azafady ny anarana feno.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     await query('UPDATE customers SET full_name=? WHERE psid=?', [message, psid]);
     const rows = await query('SELECT phone FROM customers WHERE psid=?', [psid]);
     if (!rows[0]?.phone) {
@@ -499,7 +499,7 @@ async function handleText(psid, text) {
     }
   }
   if (convo.state === 'fulfillment_address') {
-    if (message.length < 8) return sendText(psid, 'Ampidiro ny adresse exacte: trano/fokontany, quartier, commune ary repère akaiky.');
+    if (message.length < 8) return sendQuickReplies(psid, 'Ampidiro ny adresse exacte: trano/fokontany, quartier, commune ary repère akaiky.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     const orderCode = context.orderCode;
     await query("UPDATE orders SET delivery_type='delivery',delivery_address=?,delivery_fee=? WHERE order_code=? AND status='paid'", [`${context.area}: ${message}`, Number(context.fee||0), orderCode]);
     await saveConversation(psid, { state: 'chat', context: {} });
@@ -527,11 +527,11 @@ async function handleText(psid, text) {
       } catch (e) { return sendText(psid, e.message); }
     }
     await saveConversation(psid, { state: 'checkout_address', context });
-    return sendText(psid, 'Soraty ny adresse exacte de livraison: trano/fokontany, quartier, commune, repère na toerana akaiky.');
+    return sendQuickReplies(psid, 'Soraty ny adresse exacte de livraison: trano/fokontany, quartier, commune, repère na toerana akaiky.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   }
   if (convo.state === 'checkout_address') {
     const address = message.trim();
-    if (address.length < 8) return sendText(psid, 'Mbola fohy loatra ny adresse. Ampidiro ny trano, fokontany/quartier, commune ary repère akaiky.');
+    if (address.length < 8) return sendQuickReplies(psid, 'Mbola fohy loatra ny adresse. Ampidiro ny trano, fokontany/quartier, commune ary repère akaiky.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     try {
       await query('UPDATE customers SET delivery_address=? WHERE psid=?', [address, psid]);
       const order = await createPendingOrder(psid, 'delivery', `${context.area}: ${address}`, Number(context.fee || 0));
