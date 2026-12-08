@@ -118,7 +118,7 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
         body: JSON.stringify({
           model: process.env.GROQ_OCR_MODEL || 'qwen/qwen3.8-27b',
           messages: [{ role: 'user', content: [
-            { type: 'text', text: prompt + '\\n\\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
+            { type: 'text', text: prompt + '\n\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
             { type: 'image_url', image_url: { url: base64Image } }
           ] }],
           temperature: 0,
@@ -147,7 +147,7 @@ async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
       const result = await generateContentWithRetry(ai, {
         model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
         contents: [{ role: 'user', parts: [
-          { text: prompt + '\\n\\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
+          { text: prompt + '\n\nJereo tsara raha capture avy amin’ny SMS MVola na application MVola ilay sary. Vakio ny soratra hita na dia screenshot aza; aza mamorona sanda tsy hita.' },
           { inlineData: { mimeType, data: buffer.toString('base64') } }
         ] }]
       });
