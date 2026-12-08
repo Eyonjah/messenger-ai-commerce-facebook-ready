@@ -271,13 +271,13 @@ async function notifyAdminOrder(orderCode) {
 async function retryPendingMVolaSms(psid, orderCode) {
   const targets = await query("SELECT o.total,o.created_at,c.phone FROM orders o JOIN customers c ON c.psid=o.psid WHERE o.order_code=? AND o.psid=? AND o.status='pending_payment' LIMIT 1", [orderCode, psid]);
   if (!targets.length) return false;
-  const targetPhone = String(targets[0].phone || '').replace(/\\D/g,'').slice(-9);
+  const targetPhone = String(targets[0].phone || '').replace(/\D/g,'').slice(-9);
   const smsRows = await query("SELECT id,parsed_json,received_at FROM payment_sms WHERE review_status='new' ORDER BY received_at DESC LIMIT 50");
   for (const sms of smsRows) {
     let parsed = sms.parsed_json;
     try { if (typeof parsed === 'string') parsed = JSON.parse(parsed); } catch { continue; }
     if (!parsed || !parsed.reference || Math.round(Number(parsed.amount)) !== Math.round(Number(targets[0].total))) continue;
-    if (String(parsed.sender_phone || '').replace(/\\D/g,'').slice(-9) !== targetPhone) continue;
+    if (String(parsed.sender_phone || '').replace(/\D/g,'').slice(-9) !== targetPhone) continue;
     if (new Date(sms.received_at).getTime() < new Date(targets[0].created_at).getTime()) continue;
     const result = await autoMatchMVolaPayment(sms.id, parsed);
     if (!result.matched || result.orderCode !== orderCode || result.psid !== psid) continue;
