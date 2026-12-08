@@ -214,9 +214,9 @@ Ity fanavaozana ity dia mamaky OCR ny capture paiement, fa **tsy manamarina paie
 ### Fomba fiasany
 
 - Rehefa vita ny recap, ny bot dia mamorona commande ary mangataka paiement aloha; mbola tsy angatahina ny livraison/retrait.
-- Ny capture dia vakian'ny OCR ary tehirizina ho porofo fanampiny. Tsy porofo ampy hanamarihana commande ho paid izy.
-- Ny SMS dia ampifandraisina amin'ny commande miandry raha mifanaraka **exact** ny totaly, ny numéro mpandefa ary référence tokana, ary commande iray ihany no mety.
-- Raha tsy ampy na mifangaro ny angona dia mijanona ho review/manual ilay SMS; tsy misy auto-confirm.
+- Ny capture dia vakian'ny **Gemini Vision aloha** (Groq Vision no secours) ary tehirizina ho porofo fanampiny. Raha tsy mahavita OCR ny Gemini dia mbola tehirizina ilay capture mba hojerena manuel. Tsy porofo ampy hanamarihana commande ho paid izy.
+- Raha misy référence nalefan'ny client na novakian'ny OCR, dia ampifandraisina voalohany amin'ny référence mitovy tanteraka ao amin'ny SMS MVola tena voaray sy ny montant exact an'ilay commande. Tsy voatery hitovy amin'ny numéro client ny numéro mpandoa raha référence tokana sy montant no mifanaraka; raha tsy misy référence azo vakiana kosa dia mila montant + numéro mpandefa mifanaraka ary commande tokana ihany.
+- Raha tsy ampy na mifangaro ny angona dia mijanona ho miandry izy. Afaka misafidy **Admin: vérifier** ny client mba handefa ny resaka amin'ny admin. Ao amin'ny Dashboard, ao amin'ny lisitry ny SMS, misy bokotra **Confirmer manuellement**; ampiasao ihany rehefa voamarinao ao amin'ny compte MVola fa tena tafiditra ilay vola. Tsy maintsy mitovy amin'ny totalin'ny commande ny montant SMS.
 - Rehefa voamarina ny paiement dia manontany Livraison na Retrait ny bot. Rehefa voaray ny safidy sy adresse (raha livraison), dia mandefa ny antsipirihan'ny commande sy sarin'ny produit amin'ny admin raha voapetraka ny `ADMIN_MESSENGER_PSID`.
 
 Fanamarihana: ny numéro ao amin'ny commande dia ampiasaina amin'ny fampitahana amin'ny numéro mpandefa MVola. Raha numéro hafa no ampiasain'ny mpividy handoavana dia tsy hisy auto-confirm; mila fanamarinana admin izany.
@@ -244,3 +244,13 @@ SELECT extracted_reference, COUNT(*) AS n FROM payment_evidence WHERE extracted_
 ```
 
 Raha misy valiny ireo dia aza mamafa azy ho azy: jereo aloha hoe iza no porofo marina sy efa nampiasaina.
+
+
+### Fanamboarana MVola matching (fanampiny)
+
+- Ny référence client/OCR dia ampitahaina mivantana amin'ny référence avy amin'ny SMS MVola. Raha mitovy tanteraka sy mitovy ny montant dia io no lalana automatique voalohany; tsy voasakana intsony noho ny numéro mpandoa tsy mitovy amin'ny numéro client.
+- Raha tsy misy référence voavaky amin'ny capture dia ampiasaina ny montant + numéro mpandefa, ary tsy maintsy commande iray ihany no mety.
+- Ny SMS iray dia ampiasaina indray mandeha ihany. Ny statut `auto_paid` dia ho an'ny matching automatique; `linked` kosa ho an'ny fanamarinana manuel nataon'ny admin.
+- Ny bokotra `Admin: vérifier` ao Messenger dia mametraka handover ary mampandre ny `ADMIN_MESSENGER_PSID` raha voapetraka. Hita ao amin'ny dashboard koa ilay conversation.
+- Ao amin'ny SMS de paiement, ny bokotra `Confirmer manuellement` dia mangataka code commande. Tsy maintsy manamarina mivantana ao amin'ny MVola ny admin alohan'ny hanindriana azy; ny API dia manamarina fa mitovy ny montant ary mbola pending ilay commande.
+- Environment variable vaovao azo ampiasaina: `GEMINI_OCR_MODEL` (raha tsy apetraka dia mampiasa `GEMINI_MODEL`, na default model).
