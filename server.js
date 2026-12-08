@@ -6,6 +6,7 @@ const { query } = require("./db");
 const { answerWithGemini, generateTextWithFallback, extractProductInfoFromImage } = require("./gemini");
 const { sendText, setupMessengerProfile } = require("./messenger");
 const { parseMVolaSMS } = require("./services/payment/mvola-parser");
+const { autoMatchMVolaPayment } = require("./services/payment/auto-match");
 const { handleMessengerEvent } = require("./bot-flow");
 const { listProducts, addToCart, getCart, createPendingOrder, markOrderPaid, getProductVariants, saveProductVariants } = require("./commerce");
 const multer = require("multer");
@@ -91,34 +92,34 @@ async function handleMessage(psid, text) {
 }
 
 
-// Android SMS Forwarder webhook. Configure its X-Signature HMAC-SHA256 option.
+// Android SMS Forwarder webhook. Configure X-Signature HMAC-SHA256 in the app.
 app.post("/api/sms/incoming", async (req, res) => {
   try {
-    // SMS Forwarder Android sends JSON directly. Signature is optional.
-
     const { from, text, sentStamp, receivedStamp, sim } = req.body || {};
     if (typeof text !== "string" || !text.trim()) return res.status(400).json({ error: "SMS text is required." });
-
     const parsedPayment = parseMVolaSMS(text.trim());
-    const normalized = JSON.stringify({
-      from: String(from || ""),
-      text: text.trim(),
-      parsedPayment,
-      sentStamp: sentStamp == null ? null : String(sentStamp),
-      receivedStamp: receivedStamp == null ? null : String(receivedStamp),
-      sim: String(sim || "")
-    });
+    const normalized = JSON.stringify({ from:String(from||""), text:text.trim(), parsedPayment,
+      sentStamp:sentStamp==null?null:String(sentStamp), receivedStamp:receivedStamp==null?null:String(receivedStamp), sim:String(sim||"") });
     const fingerprint = crypto.createHash("sha256").update(normalized).digest("hex");
-    const saved = await query(
-      `INSERT IGNORE INTO payment_sms
-       (sender,message_text,sent_stamp,received_stamp,sim_slot,fingerprint)
-       VALUES (?,?,?,?,?,?)`,
-      [String(from || ""), text.trim(), sentStamp || null, receivedStamp || null, String(sim || ""), fingerprint]
-    );
-    res.status(202).json({ ok: true, received: true, duplicate: saved.affectedRows === 0, payment: parsedPayment, note: "MVola SMS voaray." });
+    const saved = await query(`INSERT IGNORE INTO payment_sms
+      (sender,message_text,sent_stamp,received_stamp,sim_slot,fingerprint,transaction_reference,parsed_json)
+      VALUES (?,?,?,?,?,?,?,?)`,
+      [String(from||""),text.trim(),sentStamp||null,receivedStamp||null,String(sim||""),fingerprint,
+        parsedPayment.reference || null,JSON.stringify(parsedPayment)]);
+    if (saved.affectedRows === 0) return res.status(200).json({ ok:true, received:true, duplicate:true });
+    let autoMatch = { matched:false, reason:'not_a_complete_mvola_sms' };
+    if (parsedPayment.amount && parsedPayment.sender_phone && parsedPayment.reference) {
+      autoMatch = await autoMatchMVolaPayment(saved.insertId, parsedPayment);
+      if (autoMatch.matched) {
+        try {
+          await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar. Efa voaloa ny commande; afaka manohy amin'ny fanomanana/livraison ianao.`);
+        } catch (notifyError) { console.error("Payment confirmation notification failed:", notifyError); }
+      }
+    }
+    res.status(202).json({ ok:true, received:true, duplicate:false, payment:parsedPayment, autoMatch });
   } catch (e) {
     console.error("SMS webhook error:", e);
-    res.status(500).json({ error: "Could not save incoming SMS." });
+    res.status(500).json({ error:"Could not save or match incoming SMS." });
   }
 });
 
