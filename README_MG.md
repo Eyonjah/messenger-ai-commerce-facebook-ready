@@ -197,3 +197,26 @@ Fanamarihana: Meta no mamaritra ny fahafahan'ny Page mandefa private reply amin'
 ## Fanovana hafatra paiement
 
 Rehefa voaforona ny commande dia asehon'ny bot amin'ny hafatra fohy ny laharana MVola sy ny anaran'ny tompony avy amin'ny `services/payment/payment-account.js`, miaraka amin'ny totaly tokony haloa. Asaina mandefa capture na référence eto amin'ny Messenger ny client. Mbola miandry fanamarinana ny commande mandra-pahamarina ny transaction; tsy porofo ampy hanamarina paiement ho azy ny capture fotsiny.
+
+
+## Paiement MVola: OCR sy confirmation automatique
+
+Ity fanavaozana ity dia mamaky OCR ny capture paiement, fa **tsy manamarina paiement amin'ny capture irery**. Ny fanamafisana automatique dia avy amin'ny SMS MVola tena voaray amin'ny Android SMS Forwarder.
+
+### Dingana alohan'ny deployment
+
+1. Manaova backup ny database.
+2. Alefaso indray mandeha ao amin'ny TiDB/MySQL ny `migration_mvola_ocr_auto.sql`.
+3. Ataovy mitovy ny `SMS_WEBHOOK_SECRET` ao amin'ny Render sy Android SMS Forwarder. Alefaso ny HMAC-SHA256 signature amin'ny header `X-Signature`.
+4. Raha tianao handray notification Messenger ny admin dia apetraho ao amin'ny Render ny `ADMIN_MESSENGER_PSID`.
+5. Ataovy azo antoka fa misy `GROQ_API_KEY` miaraka amin'ny vision model na `GEMINI_API_KEY` ho OCR fallback.
+
+### Fomba fiasany
+
+- Rehefa vita ny recap, ny bot dia mamorona commande ary mangataka paiement aloha; mbola tsy angatahina ny livraison/retrait.
+- Ny capture dia vakian'ny OCR ary tehirizina ho porofo fanampiny. Tsy porofo ampy hanamarihana commande ho paid izy.
+- Ny SMS dia ampifandraisina amin'ny commande miandry raha mifanaraka **exact** ny totaly, ny numéro mpandefa ary référence tokana, ary commande iray ihany no mety.
+- Raha tsy ampy na mifangaro ny angona dia mijanona ho review/manual ilay SMS; tsy misy auto-confirm.
+- Rehefa voamarina ny paiement dia manontany Livraison na Retrait ny bot. Rehefa voaray ny safidy sy adresse (raha livraison), dia mandefa ny antsipirihan'ny commande sy sarin'ny produit amin'ny admin raha voapetraka ny `ADMIN_MESSENGER_PSID`.
+
+Fanamarihana: ny numéro ao amin'ny commande dia ampiasaina amin'ny fampitahana amin'ny numéro mpandefa MVola. Raha numéro hafa no ampiasain'ny mpividy handoavana dia tsy hisy auto-confirm; mila fanamarinana admin izany.
