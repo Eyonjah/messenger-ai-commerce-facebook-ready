@@ -158,6 +158,7 @@ app.post("/api/sms/incoming", async (req, res) => {
       reference:parsedPayment.reference || null,
       senderPhoneDetected:Boolean(parsedPayment.sender_phone),
       matched:Boolean(autoMatch.matched), reason:autoMatch.reason || null,
+      fieldChecks:autoMatch.fieldChecks || null,
       orderCode:autoMatch.orderCode || null
     });
     await notifyAutoPaidOrder(autoMatch);
