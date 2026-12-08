@@ -1,5 +1,5 @@
 const { query } = require('./db');
-const { answerWithGemini, analyzeImageWithFallback } = require('./gemini');
+const { answerWithGemini, analyzeImageWithFallback, extractPaymentEvidenceFromImage } = require('./gemini');
 const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
 const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
 const PAYMENT_ACCOUNT = require('./services/payment/payment-account');
@@ -516,6 +516,28 @@ async function handleMessengerEvent(psid, event) {
   if (event.message?.attachments?.length) {
     const attachment = event.message.attachments[0];
     if (attachment.type === 'image' && attachment.payload?.url) {
+      const pending = await query("SELECT order_code,total FROM orders WHERE psid=? AND status='pending_payment' ORDER BY created_at DESC LIMIT 1", [psid]);
+      if (pending.length) {
+        try {
+          const raw = await extractPaymentEvidenceFromImage(attachment.payload.url, event.message.text || '');
+          const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+          const match = cleaned.match(/\{[\s\S]*\}/);
+          const evidence = JSON.parse(match ? match[0] : cleaned);
+          const amount = Number(evidence.amount);
+          const reference = evidence.reference == null ? null : String(evidence.reference).trim();
+          await query(`INSERT INTO payment_evidence
+            (psid,order_code,image_url,extracted_amount,extracted_reference,extracted_payer,extracted_phone,raw_json,review_status)
+            VALUES (?,?,?,?,?,?,?,?, 'awaiting_sms')`,
+            [psid,pending[0].order_code,attachment.payload.url,Number.isFinite(amount)&&amount>0?amount:null,
+              reference,evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
+          const amountText = Number.isFinite(amount)&&amount>0 ? amount.toLocaleString('fr-FR')+' Ar' : 'tsy voavaky mazava';
+          const refText = reference || 'tsy hita';
+          return sendText(psid, `Voavaky tamin'ny OCR ny capture: montant ${amountText}; référence ${refText}. Tsy manamarina paiement amin'ny capture irery izahay. Miandry ny SMS transaction tena izy avy amin'ny MVola ny système; hampandre anao avy hatrany rehefa mifanaraka.`);
+        } catch (error) {
+          console.warn('[PAYMENT OCR] Screenshot reading failed:', error.message);
+          return sendText(psid, 'Voaray ny capture paiement fa tsy voavaky tsara. Alefaso koa ny référence raha azo atao. Mbola miandry ny SMS transaction MVola ofisialy ny fanamarinana.');
+        }
+      }
       try {
         const products = await listProducts();
         const raw = await analyzeImageWithFallback(attachment.payload.url, products, event.message.text || '');
@@ -531,8 +553,7 @@ async function handleMessengerEvent(psid, event) {
         return showProducts(psid);
       } catch (error) {
         console.warn('[BOT FLOW] Image matching failed:', error.message);
-        await sendText(psid, 'Voaray ny sarinao fa tsy afaka namantatra azy aho amin’izao. Azonao soratana ny anaran’ilay produit na ny antsipiriany tadiavinao.');
-        return mainMenu(psid);
+        return sendText(psid, 'Voaray ny sarinao fa tsy afaka namantatra azy aho amin’izao. Azonao soratana ny anaran’ilay produit na ny antsipiriany tadiavinao.');
       }
     }
     if (attachment.type === 'fallback') return sendText(psid, 'Voaray ny lien na attachment. Raha lien produit no alefanao dia hiezaka hitady azy ao amin’ny catalogue aho; azonao ampiana anaran’ilay entana koa.');
