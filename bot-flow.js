@@ -689,13 +689,23 @@ async function handleMessengerEvent(psid, event) {
         try {
           const alreadySubmitted = await query("SELECT id FROM payment_evidence WHERE order_code=? LIMIT 1", [pending[0].order_code]);
           if (alreadySubmitted.length) return sendText(psid, 'Efa voaray ny porofo iray ho an’ity commande ity. Tsy mila mandefa capture sy référence miaraka; iray ihany no ekena.');
-          const raw = await extractPaymentEvidenceFromImage(attachment.payload.url, event.message.text || '');
-          const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-          const match = cleaned.match(/\{[\s\S]*\}/);
-          const evidence = JSON.parse(match ? match[0] : cleaned);
+
+          // Always retain the customer's screenshot as evidence, even if OCR is unavailable.
+          let evidence = { amount: null, reference: null, payer_name: null, payer_phone: null, uncertain: [] };
+          let ocrError = null;
+          try {
+            const raw = await extractPaymentEvidenceFromImage(attachment.payload.url, event.message.text || '');
+            const cleaned = String(raw).replace(/^\`\`\`json\s*/i, '').replace(/\`\`\`\s*$/, '').trim();
+            const match = cleaned.match(/\{[\s\S]*\}/);
+            evidence = JSON.parse(match ? match[0] : cleaned);
+          } catch (error) {
+            ocrError = error.message || 'OCR unavailable';
+            evidence.uncertain = [ocrError];
+            console.warn('[PAYMENT OCR] Screenshot retained without OCR:', ocrError);
+          }
           const amount = Number(evidence.amount);
           const reference = evidence.reference == null ? null : String(evidence.reference).trim().toUpperCase();
-          const imageResponse = await fetch(attachment.payload.url);
+          const imageResponse = await fetch(attachment.payload.url, { signal: AbortSignal.timeout(20000) });
           if (!imageResponse.ok) throw new Error('Tsy afaka naka ny capture mba hanamarinana raha efa nampiasaina.');
           const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
           if (!imageBuffer.length || imageBuffer.length > 10 * 1024 * 1024) throw new Error('Capture tsy mety na lehibe loatra.');
@@ -705,14 +715,15 @@ async function handleMessengerEvent(psid, event) {
             VALUES (?,?,'capture',?,?,?,?,?,?,?, 'awaiting_sms')`,
             [psid,pending[0].order_code,attachment.payload.url,imageFingerprint,
               Number.isFinite(amount)&&amount>0?amount:null,reference,
-              evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
+              evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify({ ...evidence, ocr_error: ocrError })]);
           if (await retryPendingMVolaSms(psid, pending[0].order_code)) return;
           const amountText = Number.isFinite(amount)&&amount>0 ? amount.toLocaleString('fr-FR')+' Ar' : 'tsy voavaky mazava';
-          return sendQuickReplies(psid, `Voaray ny capture iray ho an’ny commande ${pending[0].order_code}. OCR: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy ny capture no manamarina paiement: miandry ny SMS MVola tena izy izahay.`, [{ title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
+          const ocrText = ocrError ? ' Tsy nahavaky tsara ny OCR ka voatahiry hojerena manuel ilay capture.' : '';
+          return sendQuickReplies(psid, `Voaray ny capture iray ho an’ny commande ${pending[0].order_code}. OCR: montant ${amountText}; référence ${reference || 'tsy hita'}.${ocrText} Miandry ny SMS MVola tena izy izahay.`, [{ title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
         } catch (error) {
-          console.warn('[PAYMENT OCR] Screenshot reading failed:', error.message);
+          console.warn('[PAYMENT OCR] Screenshot processing failed:', error.message);
           if (error.code === 'ER_DUP_ENTRY') return sendText(psid, 'Efa nampiasaina tamin’ny commande hafa io capture na référence io, na efa nandefa porofo ho an’ity commande ity ianao. Tsy azo ampiasaina fanindroany.');
-          return sendText(psid, 'Tsy voatahiry ilay capture. Azonao atao ny misafidy ny référence MVola fa tsy mandefa capture. Porofo iray ihany no ekena isaky ny commande.');
+          return sendQuickReplies(psid, 'Tsy voatahiry ilay capture. Andramo indray ny sary na soraty ny référence MVola. Raha mbola tsy mety dia mangataha fanamarinana amin’ny admin.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Admin: vérifier', payload: 'PAYMENT_ADMIN_REVIEW' }]);
         }
       }
       try {
