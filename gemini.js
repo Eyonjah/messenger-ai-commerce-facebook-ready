@@ -95,6 +95,42 @@ async function generateTextWithFallback(prompt, options = {}) {
   return result.text || '';
 }
 
+async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
+  const prompt = `Vakio ho OCR ity capture paiement MVola ity. Esory fotsiny izay tena hita: montant Ar, référence/transaction ID, anaran'ny mpandefa ary numéro mpandefa. Aza mamorona na mameno izay tsy hita. Raha tsy mazava dia null. Avereno JSON fotsiny: {"amount":number|null,"reference":string|null,"payer_name":string|null,"payer_phone":string|null,"uncertain":string[]}. Hafatra miaraka amin'ny sary: ${caption || '-'}`;
+  const parsed = new URL(imageUrl);
+  if (parsed.protocol !== 'https:') throw new Error('Payment image URL must use HTTPS.');
+  let groqError = null;
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const response = await fetch(GROQ_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: process.env.GROQ_VISION_MODEL || 'qwen/qwen3-vl-32b-instruct', messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageUrl } }] }], temperature: 0, max_tokens: 500 }),
+        signal: AbortSignal.timeout(45000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error?.message || `Groq OCR HTTP ${response.status}`);
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) throw new Error('Groq OCR returned an empty response.');
+      return String(content).trim();
+    } catch (error) { groqError = error; console.warn('[PAYMENT OCR] Groq failed; trying Gemini:', error.message); }
+  }
+  const ai = getClient();
+  if (!ai) throw groqError || new Error('No vision provider configured for payment OCR.');
+  const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error('Cannot download payment screenshot.');
+  const mimeType = (response.headers.get('content-type') || '').split(';')[0];
+  if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) throw new Error('Payment screenshot must be JPEG, PNG or WEBP.');
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Payment screenshot exceeds 10 MB.');
+  const result = await generateContentWithRetry(ai, {
+    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
+  });
+  if (!result?.text) throw new Error('Gemini OCR returned an empty response.');
+  return result.text.trim();
+}
+
 async function analyzeImageWithFallback(imageUrl, products, caption = '') {
   const catalogue = (products || []).map(p => `ID ${p.id}: ${p.name}; description: ${p.description || '-'}; stock: ${p.available_stock ?? p.stock}`).join('\n');
   const prompt = `Ampitahao amin'ny catalogue eto ambany ny entana hita amin'ny sary. Raha misy tena mifanaraka dia avereno ny ID marina. Aza mamorona ID na produit. Raha tsy azonao antoka dia product_id=null. Valio JSON ihany: {"product_id": number|null, "reason": "..."}. Hafatra/caption client: ${caption || '-'}\nCATALOGUE:\n${catalogue}`;
@@ -193,4 +229,4 @@ async function answerWithGemini({ message, products, history = [] }) {
     throw error;
   }
 }
-module.exports = { answerWithGemini, analyzeImageWithFallback, extractProductInfoFromImage, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
+module.exports = { answerWithGemini, analyzeImageWithFallback, extractProductInfoFromImage, extractPaymentEvidenceFromImage, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
