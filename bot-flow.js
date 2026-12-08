@@ -1,5 +1,6 @@
 const { query } = require('./db');
 const crypto = require('crypto');
+const { autoMatchMVolaPayment } = require('./services/payment/auto-match');
 const { answerWithGemini, analyzeImageWithFallback, extractPaymentEvidenceFromImage } = require('./gemini');
 const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
 const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
@@ -267,6 +268,27 @@ async function notifyAdminOrder(orderCode) {
     throw error;
   }
 }
+async function retryPendingMVolaSms(psid, orderCode) {
+  const smsRows = await query("SELECT id,parsed_json FROM payment_sms WHERE review_status='new' ORDER BY received_at DESC LIMIT 50");
+  for (const sms of smsRows) {
+    let parsed = sms.parsed_json;
+    try { if (typeof parsed === 'string') parsed = JSON.parse(parsed); } catch { continue; }
+    if (!parsed || !parsed.reference) continue;
+    const result = await autoMatchMVolaPayment(sms.id, parsed);
+    if (!result.matched || result.orderCode !== orderCode || result.psid !== psid) continue;
+    await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
+      ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
+      [psid, JSON.stringify({ orderCode })]);
+    try { await sendText(psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${orderCode}. Total voaray: ${Number(result.total).toLocaleString('fr-FR')} Ar.`); }
+    catch (error) { console.error('[PAYMENT] Paid confirmation message failed:', error.message); }
+    try { await sendQuickReplies(psid, 'Efa voaloa ny commande. Safidio azafady ny fomba handraisanao azy:', [
+      { title: '🚚 Livraison', payload: 'DELIVERY' },
+      { title: '📍 Récupération / Pickup', payload: 'PICKUP' }
+    ]); } catch (error) { console.error('[PAYMENT] Fulfillment choice prompt failed:', error.message); }
+    return true;
+  }
+  return false;
+}
 async function startCheckout(psid) {
   const cart = await getCart(psid);
   if (!cart.length) return sendText(psid, 'Foana ny panier-nao. Misafidiana produit aloha.');
@@ -466,6 +488,7 @@ async function handleText(psid, text) {
     if (existing.length) return sendText(psid, 'Efa voaray ny porofo iray ho an’ity commande ity. Tsy azo soloina na ampiasaina amin’ny commande hafa intsony.');
     try {
       await query("INSERT INTO payment_evidence (psid,order_code,evidence_type,extracted_reference,review_status) VALUES (?,?,'reference',?,'awaiting_sms')", [psid,pending[0].order_code,reference]);
+      if (await retryPendingMVolaSms(psid, pending[0].order_code)) return;
       return sendText(psid, `Voaray ny référence ${reference} ho an’ny commande ${pending[0].order_code}. Miandry ny SMS MVola tena izy izahay; rehefa mifanaraka dia ho PAYÉ ho azy ny commande.`);
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') return sendText(psid, 'Efa nampiasaina tamin’ny commande hafa io référence io ka tsy azo ekena intsony.');
@@ -652,6 +675,7 @@ async function handleMessengerEvent(psid, event) {
             [psid,pending[0].order_code,attachment.payload.url,imageFingerprint,
               Number.isFinite(amount)&&amount>0?amount:null,reference,
               evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
+          if (await retryPendingMVolaSms(psid, pending[0].order_code)) return;
           const amountText = Number.isFinite(amount)&&amount>0 ? amount.toLocaleString('fr-FR')+' Ar' : 'tsy voavaky mazava';
           return sendText(psid, `Voaray ny capture iray ho an’ny commande ${pending[0].order_code}. OCR: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy ny capture no manamarina paiement: miandry ny SMS MVola tena izy izahay.`);
         } catch (error) {
