@@ -167,9 +167,7 @@ async function showQuantityControls(psid, context, requestedQuantity = 1, intro 
   const detail = Object.entries(attributes).map(([k, v]) => `${k}: ${v}`).join(' • ');
   const price = unitPrice || Number(productRows[0]?.price_display || 0);
   const prefix = intro ? `${intro}\n` : '';
-  return sendText(psid, `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo vidiana: ${remaining}\n\nSoraty eto ny isan'ny entana tianao (1 hatramin'ny ${remaining}).
-Vidiny isanisany: ${price.toLocaleString('fr-FR')} Ar${unitPrice && unitPrice < Number(productRows[0]?.price_display || 0) ? ' (prix négocié)' : ''}.
-🤝 Afaka manolotra vidiny ianao raha te hifampiraharaha, ohatra: 15 000.`);
+  return sendQuickReplies(psid, `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo vidiana: ${remaining}\n\nSoraty ny quantité (1 hatramin'ny ${remaining}).\nVidiny isanisany: ${price.toLocaleString('fr-FR')} Ar${unitPrice && unitPrice < Number(productRows[0]?.price_display || 0) ? ' (prix négocié)' : ''}. 🤝 Afaka manolotra vidiny ianao (oh: 15 000).`, [{ title: '− 1', payload: 'QTY_DEC' }, { title: '+ 1', payload: 'QTY_INC' }, { title: 'Menu', payload: 'MAIN_MENU' }, { title: 'Panier', payload: 'CART' }]);
 }
 async function confirmTypedQuantity(psid, context, requestedQuantity) {
   const quantity = Math.max(1, Math.min(Number(requestedQuantity) || 1, Number(context.maxQuantity || 1), 99));
@@ -301,11 +299,11 @@ async function startCheckout(psid) {
   const customer = profile[0] || {};
   if (!customer.full_name) {
     await saveConversation(psid, { state: 'prepay_name', context: { stage: 'prepayment' } });
-    return sendText(psid, 'Hamorona commande aloha isika. Mba soraty ny anarana feno handraisana ny commande.');
+    return sendQuickReplies(psid, 'Hamorona commande aloha isika. Mba soraty ny anarana feno handraisana ny commande.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   }
   if (!customer.phone) {
     await saveConversation(psid, { state: 'prepay_phone', context: { stage: 'prepayment' } });
-    return sendText(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).');
+    return sendQuickReplies(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   }
   return createOrderAndRequestPayment(psid);
 }
@@ -315,7 +313,7 @@ async function createOrderAndRequestPayment(psid) {
     await saveConversation(psid, { state: 'waiting_payment', context: { orderCode: order.code } });
     const lines = order.items.map(i => '• ' + i.name + ' ×' + i.quantity).join('\n');
     await sendText(psid, 'Récapitulatif commande ' + order.code + ':\n' + lines + '\nTotal à payer: ' + order.total.toLocaleString('fr-FR') + ' Ar.\n' + paymentInstruction(order.total));
-    return sendText(psid, 'Rehefa vita ny paiement dia alefaso eto ny capture na référence. Tsy hangataka livraison/retrait aho raha tsy voamarina ny paiement.');
+    return sendQuickReplies(psid, 'Rehefa vita ny paiement dia alefaso eto ny capture na safidio Référence. Tsy hangataka livraison/retrait aho raha tsy voamarina ny paiement.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   } catch (error) { return sendText(psid, error.message); }
 }
 async function handlePayload(psid, payload, text = '') {
@@ -329,13 +327,16 @@ async function handlePayload(psid, payload, text = '') {
     return mainMenu(psid, language === 'fr' ? 'Langue française enregistrée.' : language === 'en' ? 'English selected.' : 'Voatahiry ny teny Malagasy.');
   }
   if (payload === 'LANGUAGE_MENU') return sendLanguageChoice(psid);
+  if (payload === 'CANCEL_STEP') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid, 'Nofoanana ilay dingana.'); }
+  if (payload === 'PAYMENT_HELP') return sendQuickReplies(psid, 'Alefaso eto ny capture MVola na safidio Référence raha hanoratra ny référence. Porofo iray ihany no ekena.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
+  if (payload === 'PAYMENT_REFERENCE') { await saveConversation(psid, { state: 'waiting_payment', context: parseContext(convo) }); return sendQuickReplies(psid, 'Soraty eto ny référence MVola. Aza mandefa capture miaraka aminy.', [{ title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]); }
   if (payload === 'WHATSAPP_CONTACT') return sendText(psid, 'Afaka mifandray aminay amin’ny WhatsApp ianao: https://wa.me/261344675687 (034 46 756 87).');
   if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
     await saveConversation(psid, { handover: true, state: 'human', context: {}, startHandover: true });
     return sendButtonTemplate(psid, 'Eny ary, ampitaina amin’ny admin humain ny resakao. Hiato aloha ny valin’ny bot. Raha tsy misy activité admin mandritra ny 15 minitra dia hiverina ho azy izy.', [{ title: 'Hiverina amin’ny bot', payload: 'BOT_RESUME' }]);
   }
-  if (payload === 'GET_STARTED' || payload === 'MAIN_MENU') return mainMenu(psid);
+  if (payload === 'GET_STARTED' || payload === 'MAIN_MENU') { await saveConversation(psid, { state: 'chat', context: {} }); return mainMenu(psid); }
   if (payload === 'CATALOGUE') return showProducts(psid);
   if (payload === 'SEARCH_PRODUCT') { await saveConversation(psid, { state: 'search_product', context: {} }); return sendText(psid, 'Soraty ny anarana na teny mamaritra ilay produit tadiavinao. Raha misy lien produit dia azonao alefa koa.'); }
   if (payload === 'CART') return showCart(psid);
@@ -459,7 +460,7 @@ async function handleText(psid, text) {
   if (Number(convo.handover) === 1) return; // Silence while the human admin is handling the chat.
   const context = parseContext(convo);
   if (convo.state === 'prepay_name') {
-    if (message.length < 2) return sendText(psid, 'Ampidiro azafady ny anarana feno.');
+    if (message.length < 2) return sendQuickReplies(psid, 'Ampidiro azafady ny anarana feno.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     await query('UPDATE customers SET full_name=? WHERE psid=?', [message, psid]);
     const rows = await query('SELECT phone FROM customers WHERE psid=?', [psid]);
     if (!rows[0]?.phone) {
@@ -501,7 +502,7 @@ async function handleText(psid, text) {
     }
   }
   if (convo.state === 'fulfillment_address') {
-    if (message.length < 8) return sendText(psid, 'Ampidiro ny adresse exacte: trano/fokontany, quartier, commune ary repère akaiky.');
+    if (message.length < 8) return sendQuickReplies(psid, 'Ampidiro ny adresse exacte: trano/fokontany, quartier, commune ary repère akaiky.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     const orderCode = context.orderCode;
     await query("UPDATE orders SET delivery_type='delivery',delivery_address=?,delivery_fee=? WHERE order_code=? AND status='paid'", [`${context.area}: ${message}`, Number(context.fee||0), orderCode]);
     await saveConversation(psid, { state: 'chat', context: {} });
@@ -529,11 +530,11 @@ async function handleText(psid, text) {
       } catch (e) { return sendText(psid, e.message); }
     }
     await saveConversation(psid, { state: 'checkout_address', context });
-    return sendText(psid, 'Soraty ny adresse exacte de livraison: trano/fokontany, quartier, commune, repère na toerana akaiky.');
+    return sendQuickReplies(psid, 'Soraty ny adresse exacte de livraison: trano/fokontany, quartier, commune, repère na toerana akaiky.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   }
   if (convo.state === 'checkout_address') {
     const address = message.trim();
-    if (address.length < 8) return sendText(psid, 'Mbola fohy loatra ny adresse. Ampidiro ny trano, fokontany/quartier, commune ary repère akaiky.');
+    if (address.length < 8) return sendQuickReplies(psid, 'Mbola fohy loatra ny adresse. Ampidiro ny trano, fokontany/quartier, commune ary repère akaiky.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     try {
       await query('UPDATE customers SET delivery_address=? WHERE psid=?', [address, psid]);
       const order = await createPendingOrder(psid, 'delivery', `${context.area}: ${address}`, Number(context.fee || 0));
