@@ -313,7 +313,7 @@ async function createOrderAndRequestPayment(psid) {
     await saveConversation(psid, { state: 'waiting_payment', context: { orderCode: order.code } });
     const lines = order.items.map(i => '• ' + i.name + ' ×' + i.quantity).join('\n');
     await sendText(psid, 'Récapitulatif commande ' + order.code + ':\n' + lines + '\nTotal à payer: ' + order.total.toLocaleString('fr-FR') + ' Ar.\n' + paymentInstruction(order.total));
-    return sendText(psid, 'Rehefa vita ny paiement dia alefaso eto ny capture na référence. Tsy hangataka livraison/retrait aho raha tsy voamarina ny paiement.');
+    return sendQuickReplies(psid, 'Rehefa vita ny paiement dia alefaso eto ny capture na safidio Référence. Tsy hangataka livraison/retrait aho raha tsy voamarina ny paiement.', [{ title: 'Référence MVola', payload: 'PAYMENT_REFERENCE' }, { title: 'Aide paiement', payload: 'PAYMENT_HELP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
   } catch (error) { return sendText(psid, error.message); }
 }
 async function handlePayload(psid, payload, text = '') {
