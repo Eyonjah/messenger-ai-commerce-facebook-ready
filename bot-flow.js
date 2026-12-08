@@ -520,8 +520,8 @@ async function handleMessengerEvent(psid, event) {
       if (pending.length) {
         try {
           const raw = await extractPaymentEvidenceFromImage(attachment.payload.url, event.message.text || '');
-          const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-          const match = cleaned.match(/\{[\s\S]*\}/);
+          const cleaned = String(raw).replace(/^\`\`\`json\\s*/i, '').replace(/\`\`\`\\s*$/, '').trim();
+          const match = cleaned.match(/\\{[\\s\\S]*\\}/);
           const evidence = JSON.parse(match ? match[0] : cleaned);
           const amount = Number(evidence.amount);
           const reference = evidence.reference == null ? null : String(evidence.reference).trim();
@@ -531,8 +531,7 @@ async function handleMessengerEvent(psid, event) {
             [psid,pending[0].order_code,attachment.payload.url,Number.isFinite(amount)&&amount>0?amount:null,
               reference,evidence.payer_name||null,evidence.payer_phone||null,JSON.stringify(evidence)]);
           const amountText = Number.isFinite(amount)&&amount>0 ? amount.toLocaleString('fr-FR')+' Ar' : 'tsy voavaky mazava';
-          const refText = reference || 'tsy hita';
-          return sendText(psid, `Voavaky tamin'ny OCR ny capture: montant ${amountText}; référence ${refText}. Tsy manamarina paiement amin'ny capture irery izahay. Miandry ny SMS transaction tena izy avy amin'ny MVola ny système; hampandre anao avy hatrany rehefa mifanaraka.`);
+          return sendText(psid, `Voavaky tamin'ny OCR ny capture: montant ${amountText}; référence ${reference || 'tsy hita'}. Tsy manamarina paiement amin'ny capture irery izahay. Miandry ny SMS transaction tena izy avy amin'ny MVola ny système.`);
         } catch (error) {
           console.warn('[PAYMENT OCR] Screenshot reading failed:', error.message);
           return sendText(psid, 'Voaray ny capture paiement fa tsy voavaky tsara. Alefaso koa ny référence raha azo atao. Mbola miandry ny SMS transaction MVola ofisialy ny fanamarinana.');
@@ -541,8 +540,8 @@ async function handleMessengerEvent(psid, event) {
       try {
         const products = await listProducts();
         const raw = await analyzeImageWithFallback(attachment.payload.url, products, event.message.text || '');
-        const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-        const match = cleaned.match(/\{[\s\S]*\}/);
+        const cleaned = String(raw).replace(/^\`\`\`json\\s*/i, '').replace(/\`\`\`\\s*$/, '').trim();
+        const match = cleaned.match(/\\{[\\s\\S]*\\}/);
         const data = match ? JSON.parse(match[0]) : {};
         const product = products.find(p => Number(p.id) === Number(data.product_id));
         if (product) {
