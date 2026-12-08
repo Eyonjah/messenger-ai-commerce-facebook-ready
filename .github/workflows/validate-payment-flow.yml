@@ -1,0 +1,20 @@
+name: Validate payment flow
+on:
+  pull_request:
+  push:
+    branches: [main, feature/mvola-ocr-auto-confirm]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check JavaScript syntax
+        run: |
+          node --check server.js
+          node --check bot-flow.js
+          node --check gemini.js
+          node --check services/payment/mvola-parser.js
+          node --check services/payment/auto-match.js
