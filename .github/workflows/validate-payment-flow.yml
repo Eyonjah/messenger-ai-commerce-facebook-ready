@@ -18,3 +18,5 @@ jobs:
           node --check gemini.js
           node --check services/payment/mvola-parser.js
           node --check services/payment/auto-match.js
+          node -e "const fs=require('fs');const html=fs.readFileSync('public/index.html','utf8');const match=html.match(/<script>([\\s\\S]*?)<\\/script>/);if(!match)throw new Error('Dashboard script not found');fs.writeFileSync('/tmp/dashboard.js',match[1]);"
+          node --check /tmp/dashboard.js
