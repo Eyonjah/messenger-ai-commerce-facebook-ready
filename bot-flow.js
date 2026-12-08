@@ -73,14 +73,14 @@ async function mainMenu(psid, text = '') {
   const rows = await query('SELECT preferred_language FROM customers WHERE psid=?', [psid]);
   const language = rows[0]?.preferred_language || 'mg';
   const menus = {
-    mg: ['🔎 Mitady produit','🛍️ Catalogue','🛒 Panier','📦 Commander','🚚 Livraison','👤 Admin humain'],
-    fr: ['🔎 Chercher un produit','🛍️ Catalogue','🛒 Panier','📦 Commander','🚚 Livraison','👤 Admin humain'],
-    en: ['🔎 Find a product','🛍️ Catalogue','🛒 Cart','📦 Checkout','🚚 Delivery','👤 Human support']
+    mg: ['🔎 Mitady produit','🛍️ Catalogue','🛒 Panier','📦 Commander','🚚 Livraison','👤 Admin humain','🌐 Fiteny / Langue'],
+    fr: ['🔎 Chercher un produit','🛍️ Catalogue','🛒 Panier','📦 Commander','🚚 Livraison','👤 Admin humain','🌐 Langue'],
+    en: ['🔎 Find a product','🛍️ Catalogue','🛒 Cart','📦 Checkout','🚚 Delivery','👤 Human support','🌐 Language']
   };
   const labels = menus[language] || menus.mg;
   const payloads = ['SEARCH_PRODUCT','CATALOGUE','CART','CHECKOUT','DELIVERY_FEES','HUMAN_HANDOVER','LANGUAGE_MENU'];
   const defaultText = language === 'fr' ? 'Bienvenue ! Que souhaitez-vous faire ?' : language === 'en' ? 'Welcome! What would you like to do?' : 'Tongasoa! Inona no tianao hatao?';
-  return sendQuickReplies(psid, `${text || defaultText}\n\n📍 Retrait: ${PICKUP_ADDRESS}\nTel: ${PICKUP_PHONE}`, [...payloads.map((payload, i) => ({ title: labels[i] || '🌐 Fiteny', payload })), { title: 'WhatsApp 034 46 756 87', payload: 'WHATSAPP_CONTACT' }]);
+  return sendQuickReplies(psid, `${text || defaultText}\n\n📍 Retrait: ${PICKUP_ADDRESS}\nTel: ${PICKUP_PHONE}`, [...payloads.map((payload, i) => ({ title: labels[i], payload })), { title: 'WhatsApp 034 46 756 87', payload: 'WHATSAPP_CONTACT' }]);
 }
 async function getProductPhotos(productId) {
   try {
