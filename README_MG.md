@@ -234,4 +234,4 @@ Fanamarihana: ny numéro ao amin'ny commande dia ampiasaina amin'ny fampitahana 
 
 ### Migration
 
-Alefaso indray mandeha ao amin'ny TiDB/MySQL ny `migration_mvola_ocr_auto.sql` alohan'ny deploy an'ity branch ity. Raha efa nampandeha ny dikan-teny taloha an'io migration io ianao, aza averina mivantana: jereo aloha ny columns/indexes efa misy ao amin'ny `payment_evidence` sy `orders`, satria misy fanampiny vaovao momba ny single-use proof sy `admin_notified_at`.
+Raha mbola tsy nampandeha ny migration teo aloha ianao dia alefaso indray mandeha aloha ny `migration_mvola_ocr_auto.sql`. Avy eo alefaso indray mandeha ny `migration_payment_proof_single_use.sql`. Raha efa nampandeha `migration_mvola_ocr_auto.sql` taloha ianao dia ilay `migration_payment_proof_single_use.sql` ihany no alefaso. Aza averina ny migration efa nampiharina. Raha efa misy porofo taloha miverimberina ao amin'ny `payment_evidence`, diovy/ampifandraiso amin'ny admin aloha ireo doublons satria ny index UNIQUE vaovao dia mitaky porofo tokana isaky ny commande, référence ary image.
