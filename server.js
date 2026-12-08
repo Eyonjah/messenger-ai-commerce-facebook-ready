@@ -92,8 +92,8 @@ async function handleMessage(psid, text) {
 }
 
 
-// Notify the buyer only after the database matcher has safely marked the order paid.
-async function notifyAutoPaidOrder(autoMatch) {
+// Notify the buyer and personal admin only after the matcher has safely marked the order paid.
+async function notifyAutoPaidOrder(autoMatch, parsedPayment = {}) {
   if (!autoMatch?.matched) return;
   try {
     await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
@@ -108,6 +108,17 @@ async function notifyAutoPaidOrder(autoMatch) {
         { title:"📍 Récupération / Pickup", payload:"PICKUP" }
       ]);
     } catch (choiceError) { console.error("[MVOLA] Fulfillment choice Messenger failed:", choiceError.message); }
+
+    const adminPsid = process.env.ADMIN_MESSENGER_PSID;
+    if (adminPsid) {
+      try {
+        const customerRows = await query(`SELECT o.order_code,o.total,c.full_name,c.phone
+          FROM orders o LEFT JOIN customers c ON c.psid=o.psid
+          WHERE o.order_code=? AND o.psid=? AND o.status='paid' LIMIT 1`, [autoMatch.orderCode, autoMatch.psid]);
+        const customer = customerRows[0] || {};
+        await sendText(adminPsid, `✅ PAIEMENT MVOLA CONFIRMÉ AUTOMATIQUEMENT\nCommande: ${autoMatch.orderCode}\nClient: ${customer.full_name || '-'}\nTéléphone: ${customer.phone || '-'}\nMontant reçu: ${Number(autoMatch.total || customer.total || 0).toLocaleString("fr-FR")} Ar\nRéférence: ${parsedPayment.reference || '-'}\nFanamarihana: voamarina tamin'ny SMS MVola tena voaray. Jereo ao amin'ny Dashboard ny antsipiriany.`);
+      } catch (adminError) { console.error("[MVOLA] Personal admin payment notification failed:", adminError.message); }
+    }
   } catch (notifyError) { console.error("[MVOLA] Post-payment notification failed:", notifyError.message); }
 }
 
@@ -161,7 +172,7 @@ app.post("/api/sms/incoming", async (req, res) => {
       fieldChecks:autoMatch.fieldChecks || null,
       orderCode:autoMatch.orderCode || null
     });
-    await notifyAutoPaidOrder(autoMatch);
+    await notifyAutoPaidOrder(autoMatch, parsedPayment);
     res.status(202).json({ ok:true, received:true, duplicate, payment:parsedPayment, autoMatch });
   } catch (e) {
     console.error("[MVOLA SMS WEBHOOK ERROR]", e);
@@ -523,7 +534,6 @@ app.post("/webhook", async (req, res) => {
       for (const event of (entry.messaging || [])) {
         const psid = event.sender && event.sender.id;
         if (!psid || (event.message && event.message.is_echo) || (!event.message && !event.postback)) continue;
-        console.log("[MESSENGER INBOUND PSID]", { psid: String(psid), pageId: String(entry.id || ""), timestamp: event.timestamp || Date.now() });
         try {
           await handleMessengerEvent(psid, event);
         } catch (eventError) {
