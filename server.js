@@ -4,7 +4,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { query } = require("./db");
 const { answerWithGemini, generateTextWithFallback, extractProductInfoFromImage } = require("./gemini");
-const { sendText, setupMessengerProfile } = require("./messenger");
+const { sendText, sendQuickReplies, setupMessengerProfile } = require("./messenger");
 const { parseMVolaSMS } = require("./services/payment/mvola-parser");
 const { autoMatchMVolaPayment } = require("./services/payment/auto-match");
 const { handleMessengerEvent } = require("./bot-flow");
@@ -112,7 +112,14 @@ app.post("/api/sms/incoming", async (req, res) => {
       autoMatch = await autoMatchMVolaPayment(saved.insertId, parsedPayment);
       if (autoMatch.matched) {
         try {
-          await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar. Efa voaloa ny commande; afaka manohy amin'ny fanomanana/livraison ianao.`);
+          await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
+            ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
+            [autoMatch.psid, JSON.stringify({ orderCode:autoMatch.orderCode })]);
+          await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
+          await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Ahoana no handraisanao azy?", [
+            { title:"Livraison", payload:"DELIVERY" },
+            { title:"Retrait / Pickup", payload:"PICKUP" }
+          ]);
         } catch (notifyError) { console.error("Payment confirmation notification failed:", notifyError); }
       }
     }
