@@ -647,18 +647,10 @@ app.get("/api/orders", adminOnly, async (req, res) => {
   }
 });
 app.post("/api/orders/:code/mark-paid", adminOnly, async (req, res) => {
-  const result = await markOrderPaid(req.params.code);
-  const deletionResults = [];
-  for (const item of result.zeroStockPosts) {
-    try {
-      if (!process.env.PAGE_ACCESS_TOKEN) throw new Error("PAGE_ACCESS_TOKEN missing");
-      const version = process.env.META_GRAPH_VERSION || "v27.0";
-      const response = await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(item.postId)}?access_token=${encodeURIComponent(process.env.PAGE_ACCESS_TOKEN)}`, { method: "DELETE" });
-      const data = await response.json();
-      deletionResults.push({ postId: item.postId, deleted: response.ok, data });
-    } catch (e) { deletionResults.push({ postId: item.postId, deleted: false, error: e.message }); }
-  }
-  res.json({ ok: true, ...result, deletionResults, note: "Admin confirmation only; no payment API is connected." });
+  return res.status(410).json({ error: "Manual payment confirmation is disabled. Only a matching incoming MVola SMS can mark an order as paid." });
+});
+app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
+  return res.status(410).json({ error: "Manual SMS linking is disabled. MVola SMS matching is automatic and single-use." });
 });
 app.post("/api/handover/:psid", adminOnly, async (req, res) => {
   await query("INSERT INTO conversations (psid,handover,state,handover_started_at,admin_last_activity_at) VALUES (?,1,'human',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE handover=1,state='human',handover_started_at=CURRENT_TIMESTAMP,admin_last_activity_at=CURRENT_TIMESTAMP", [req.params.psid]);
