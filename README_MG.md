@@ -235,3 +235,12 @@ Fanamarihana: ny numéro ao amin'ny commande dia ampiasaina amin'ny fampitahana 
 ### Migration
 
 Raha mbola tsy nampandeha ny migration teo aloha ianao dia alefaso indray mandeha aloha ny `migration_mvola_ocr_auto.sql`. Avy eo alefaso indray mandeha ny `migration_payment_proof_single_use.sql`. Raha efa nampandeha `migration_mvola_ocr_auto.sql` taloha ianao dia ilay `migration_payment_proof_single_use.sql` ihany no alefaso. Aza averina ny migration efa nampiharina. Raha efa misy porofo taloha miverimberina ao amin'ny `payment_evidence`, diovy/ampifandraiso amin'ny admin aloha ireo doublons satria ny index UNIQUE vaovao dia mitaky porofo tokana isaky ny commande, référence ary image.
+
+Alohan'ny migration faharoa dia azonao jerena ny doublons amin'ireto requêtes ireto:
+
+```sql
+SELECT order_code, COUNT(*) AS n FROM payment_evidence WHERE order_code IS NOT NULL GROUP BY order_code HAVING COUNT(*) > 1;
+SELECT extracted_reference, COUNT(*) AS n FROM payment_evidence WHERE extracted_reference IS NOT NULL GROUP BY extracted_reference HAVING COUNT(*) > 1;
+```
+
+Raha misy valiny ireo dia aza mamafa azy ho azy: jereo aloha hoe iza no porofo marina sy efa nampiasaina.
