@@ -239,9 +239,26 @@ async function showCartAfterOrder(psid) { return mainMenu(psid, 'Miandry fanamar
 async function startCheckout(psid) {
   const cart = await getCart(psid);
   if (!cart.length) return sendText(psid, 'Foana ny panier-nao. Misafidiana produit aloha.');
-  await sendQuickReplies(psid, `Ahoana no handraisanao ny commande?\n📍 Retrait: ${PICKUP_ADDRESS} — Tel: ${PICKUP_PHONE}`, [
-    { title: 'Livraison', payload: 'DELIVERY' }, { title: 'Retrait / Pickup', payload: 'PICKUP' }
-  ]);
+  const profile = await query('SELECT full_name,phone FROM customers WHERE psid=?', [psid]);
+  const customer = profile[0] || {};
+  if (!customer.full_name) {
+    await saveConversation(psid, { state: 'prepay_name', context: { stage: 'prepayment' } });
+    return sendText(psid, 'Hamorona commande aloha isika. Mba soraty ny anarana feno handraisana ny commande.');
+  }
+  if (!customer.phone) {
+    await saveConversation(psid, { state: 'prepay_phone', context: { stage: 'prepayment' } });
+    return sendText(psid, 'Soraty ny numéro téléphone azo antsoina (034..., 032..., 033... na 038...).');
+  }
+  return createOrderAndRequestPayment(psid);
+}
+async function createOrderAndRequestPayment(psid) {
+  try {
+    const order = await createPendingOrder(psid, 'pickup', 'À préciser après paiement', 0);
+    await saveConversation(psid, { state: 'waiting_payment', context: { orderCode: order.code } });
+    const lines = order.items.map(i => '• ' + i.name + ' ×' + i.quantity).join('\n');
+    await sendText(psid, 'Récapitulatif commande ' + order.code + ':\n' + lines + '\nTotal à payer: ' + order.total.toLocaleString('fr-FR') + ' Ar.\n' + paymentInstruction(order.total));
+    return sendText(psid, 'Rehefa vita ny paiement dia alefaso eto ny capture na référence. Tsy hangataka livraison/retrait aho raha tsy voamarina ny paiement.');
+  } catch (error) { return sendText(psid, error.message); }
 }
 async function handlePayload(psid, payload, text = '') {
   const convo = await getConversation(psid);
