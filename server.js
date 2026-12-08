@@ -92,6 +92,25 @@ async function handleMessage(psid, text) {
 }
 
 
+// Notify the buyer only after the database matcher has safely marked the order paid.
+async function notifyAutoPaidOrder(autoMatch) {
+  if (!autoMatch?.matched) return;
+  try {
+    await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
+      ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
+      [autoMatch.psid, JSON.stringify({ orderCode:autoMatch.orderCode })]);
+    try {
+      await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
+    } catch (messageError) { console.error("[MVOLA] Paid confirmation Messenger failed:", messageError.message); }
+    try {
+      await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Safidio azafady ny fomba handraisanao azy:", [
+        { title:"🚚 Livraison", payload:"DELIVERY" },
+        { title:"📍 Récupération / Pickup", payload:"PICKUP" }
+      ]);
+    } catch (choiceError) { console.error("[MVOLA] Fulfillment choice Messenger failed:", choiceError.message); }
+  } catch (notifyError) { console.error("[MVOLA] Post-payment notification failed:", notifyError.message); }
+}
+
 // Android SMS Forwarder webhook. Configure X-Signature HMAC-SHA256 in the app.
 app.post("/api/sms/incoming", async (req, res) => {
   try {
@@ -116,30 +135,35 @@ app.post("/api/sms/incoming", async (req, res) => {
       VALUES (?,?,?,?,?,?,?,?)`,
       [String(from||""),text.trim(),sentStamp||null,receivedStamp||null,String(sim||""),fingerprint,
         parsedPayment.reference || null,JSON.stringify(parsedPayment)]);
-    if (saved.affectedRows === 0) return res.status(200).json({ ok:true, received:true, duplicate:true });
-    let autoMatch = { matched:false, reason:'not_a_complete_mvola_sms' };
-    if (parsedPayment.amount && parsedPayment.sender_phone && parsedPayment.reference) {
-      autoMatch = await autoMatchMVolaPayment(saved.insertId, parsedPayment);
-      if (autoMatch.matched) {
-        try {
-          await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
-            ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
-            [autoMatch.psid, JSON.stringify({ orderCode:autoMatch.orderCode })]);
-          try {
-            await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
-          } catch (messageError) { console.error("Paid confirmation message failed:", messageError); }
-          try {
-            await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Safidio azafady ny fomba handraisanao azy:", [
-              { title:"🚚 Livraison", payload:"DELIVERY" },
-              { title:"📍 Récupération / Pickup", payload:"PICKUP" }
-            ]);
-          } catch (choiceError) { console.error("Fulfillment choice prompt failed:", choiceError); }
-        } catch (notifyError) { console.error("Payment confirmation notification failed:", notifyError); }
+
+    // A retried webhook with the same fingerprint must still get another matching attempt.
+    // This is safe because autoMatchMVolaPayment enforces one-time SMS use and exact payment checks.
+    let smsId = saved.affectedRows ? saved.insertId : null;
+    let duplicate = !saved.affectedRows;
+    if (duplicate) {
+      const existing = await query("SELECT id,review_status,linked_order_code FROM payment_sms WHERE fingerprint=? LIMIT 1", [fingerprint]);
+      if (!existing.length) return res.status(200).json({ ok:true, received:true, duplicate:true, autoMatch:{ matched:false, reason:"duplicate_row_not_found" } });
+      smsId = existing[0].id;
+      if (existing[0].linked_order_code || !["new","reviewed"].includes(existing[0].review_status)) {
+        return res.status(200).json({ ok:true, received:true, duplicate:true, autoMatch:{ matched:false, reason:"sms_already_processed" } });
       }
     }
-    res.status(202).json({ ok:true, received:true, duplicate:false, payment:parsedPayment, autoMatch });
+
+    let autoMatch = { matched:false, reason:"not_a_complete_mvola_sms" };
+    if (parsedPayment.amount && parsedPayment.sender_phone && parsedPayment.reference) {
+      autoMatch = await autoMatchMVolaPayment(smsId, parsedPayment);
+    }
+    console.log("[MVOLA SMS MATCH]", {
+      smsId, duplicate, amount:parsedPayment.amount ?? null,
+      reference:parsedPayment.reference || null,
+      senderPhoneDetected:Boolean(parsedPayment.sender_phone),
+      matched:Boolean(autoMatch.matched), reason:autoMatch.reason || null,
+      orderCode:autoMatch.orderCode || null
+    });
+    await notifyAutoPaidOrder(autoMatch);
+    res.status(202).json({ ok:true, received:true, duplicate, payment:parsedPayment, autoMatch });
   } catch (e) {
-    console.error("SMS webhook error:", e);
+    console.error("[MVOLA SMS WEBHOOK ERROR]", e);
     res.status(500).json({ error:"Could not save or match incoming SMS." });
   }
 });
