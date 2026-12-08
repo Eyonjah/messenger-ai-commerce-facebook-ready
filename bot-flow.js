@@ -1,4 +1,5 @@
 const { query } = require('./db');
+const crypto = require('crypto');
 const { answerWithGemini, analyzeImageWithFallback, extractPaymentEvidenceFromImage } = require('./gemini');
 const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
 const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
@@ -438,7 +439,21 @@ async function handleText(psid, text) {
     return createOrderAndRequestPayment(psid);
   }
   if (convo.state === 'waiting_payment') {
-    return sendText(psid, 'Mbola miandry fanamarinana automatique avy amin’ny SMS MVola ny commande. Alefaso ny capture na référence raha mbola tsy nalefanao.');
+    const reference = message.replace(/^ref(?:erence)?\s*[:#-]?\s*/i, '').trim().toUpperCase();
+    if (!/^[A-Z0-9-]{6,80}$/.test(reference)) {
+      return sendText(psid, 'Safidio porofo iray ihany: alefaso capture paiement, na soraty eto ny référence MVola. Tsy mila mandefa azy roa.');
+    }
+    const pending = await query("SELECT order_code FROM orders WHERE order_code=? AND psid=? AND status='pending_payment' LIMIT 1", [context.orderCode, psid]);
+    if (!pending.length) return sendText(psid, 'Tsy misy commande miandry paiement mifanaraka amin’ity resaka ity. Antsoy ny admin raha mila fanampiana.');
+    const existing = await query("SELECT id FROM payment_evidence WHERE order_code=? LIMIT 1", [pending[0].order_code]);
+    if (existing.length) return sendText(psid, 'Efa voaray ny porofo iray ho an’ity commande ity. Tsy azo soloina na ampiasaina amin’ny commande hafa intsony.');
+    try {
+      await query("INSERT INTO payment_evidence (psid,order_code,evidence_type,extracted_reference,review_status) VALUES (?,?,'reference',?,'awaiting_sms')", [psid,pending[0].order_code,reference]);
+      return sendText(psid, `Voaray ny référence ${reference} ho an’ny commande ${pending[0].order_code}. Miandry ny SMS MVola tena izy izahay; rehefa mifanaraka dia ho PAYÉ ho azy ny commande.`);
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') return sendText(psid, 'Efa nampiasaina tamin’ny commande hafa io référence io ka tsy azo ekena intsony.');
+      throw error;
+    }
   }
   if (convo.state === 'fulfillment_address') {
     if (message.length < 8) return sendText(psid, 'Ampidiro ny adresse exacte: trano/fokontany, quartier, commune ary repère akaiky.');
