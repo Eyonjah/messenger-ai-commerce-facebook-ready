@@ -21,11 +21,26 @@ async function autoMatchMVolaPayment(paymentSmsId, parsed) {
   if (duplicateRefs.length) return { matched: false, reason: 'reference_already_used' };
   if (candidates.length !== 1) return { matched: false, reason: candidates.length ? 'ambiguous_orders' : 'no_exact_order_match' };
   const order = candidates[0];
+  const evidenceRows = await query(`SELECT extracted_amount,extracted_reference,extracted_phone
+    FROM payment_evidence WHERE order_code=? AND psid=? ORDER BY id DESC LIMIT 1`, [order.order_code, order.psid]);
+  if (evidenceRows.length) {
+    const evidence = evidenceRows[0];
+    if (evidence.extracted_amount != null && Math.round(Number(evidence.extracted_amount)) !== Math.round(Number(parsed.amount))) {
+      return { matched:false, reason:'screenshot_amount_conflicts_with_sms' };
+    }
+    if (evidence.extracted_reference && String(evidence.extracted_reference).toUpperCase() !== String(parsed.reference).toUpperCase()) {
+      return { matched:false, reason:'screenshot_reference_conflicts_with_sms' };
+    }
+    if (evidence.extracted_phone && String(evidence.extracted_phone).replace(/\\D/g,'').slice(-9) !== String(parsed.sender_phone).slice(-9)) {
+      return { matched:false, reason:'screenshot_payer_conflicts_with_sms' };
+    }
+  }
   await markOrderPaid(order.order_code);
   const updated = await query(`UPDATE payment_sms SET review_status='auto_paid',linked_order_code=?,
       transaction_reference=?,parsed_json=? WHERE id=? AND review_status='new'`,
     [order.order_code, String(parsed.reference), JSON.stringify(parsed), paymentSmsId]);
   if (!updated.affectedRows) return { matched: false, reason: 'sms_already_processed' };
+  await query("UPDATE payment_evidence SET review_status='matched' WHERE order_code=? AND psid=? AND review_status='awaiting_sms'", [order.order_code, order.psid]);
   return { matched: true, orderCode: order.order_code, psid: order.psid, total: Number(order.total) };
 }
 module.exports = { autoMatchMVolaPayment };
