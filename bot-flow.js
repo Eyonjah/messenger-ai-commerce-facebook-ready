@@ -410,8 +410,8 @@ async function handleText(psid, text) {
     return createOrderAndRequestPayment(psid);
   }
   if (convo.state === 'prepay_phone') {
-    const phone = message.replace(/[\\s-]/g, '');
-    if (!/^\\+?\\d{9,15}$/.test(phone)) return sendText(psid, 'Numéro téléphone tsy mety. Avereno azafady (oh: 0341234567).');
+    const phone = message.replace(/[\s-]/g, '');
+    if (!/^\+?\d{9,15}$/.test(phone)) return sendText(psid, 'Numéro téléphone tsy mety. Avereno azafady (oh: 0341234567).');
     await query('UPDATE customers SET phone=? WHERE psid=?', [phone, psid]);
     return createOrderAndRequestPayment(psid);
   }
