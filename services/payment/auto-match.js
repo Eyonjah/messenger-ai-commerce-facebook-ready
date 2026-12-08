@@ -15,7 +15,7 @@ async function autoMatchMVolaPayment(paymentSmsId, parsed) {
   const reference = String(parsed?.reference || '').trim().toUpperCase();
   const senderPhone = digits(parsed?.sender_phone);
   if (!parsed || parsed.operator !== 'MVola' || !Number.isSafeInteger(amount) || amount <= 0 ||
-      !/^\d{6,80}$/.test(reference) || (senderPhone && senderPhone.length < 9)) {
+      !/^[A-Z0-9-]{6,80}$/.test(reference) || (senderPhone && senderPhone.length < 9)) {
     return { matched: false, reason: 'insufficient_sms_fields' };
   }
 
