@@ -167,9 +167,7 @@ async function showQuantityControls(psid, context, requestedQuantity = 1, intro 
   const detail = Object.entries(attributes).map(([k, v]) => `${k}: ${v}`).join(' • ');
   const price = unitPrice || Number(productRows[0]?.price_display || 0);
   const prefix = intro ? `${intro}\n` : '';
-  return sendText(psid, `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo vidiana: ${remaining}\n\nSoraty eto ny isan'ny entana tianao (1 hatramin'ny ${remaining}).
-Vidiny isanisany: ${price.toLocaleString('fr-FR')} Ar${unitPrice && unitPrice < Number(productRows[0]?.price_display || 0) ? ' (prix négocié)' : ''}.
-🤝 Afaka manolotra vidiny ianao raha te hifampiraharaha, ohatra: 15 000.`);
+  return sendQuickReplies(psid, `${prefix}${name}${detail ? `\n${detail}` : ''}\nStock total: ${stock} • Efa ao anaty panier: ${alreadyInCart}\nMbola azo vidiana: ${remaining}\n\nSoraty ny quantité (1 hatramin'ny ${remaining}).\nVidiny isanisany: ${price.toLocaleString('fr-FR')} Ar${unitPrice && unitPrice < Number(productRows[0]?.price_display || 0) ? ' (prix négocié)' : ''}. 🤝 Afaka manolotra vidiny ianao (oh: 15 000).`, [{ title: '− 1', payload: 'QTY_DEC' }, { title: '+ 1', payload: 'QTY_INC' }, { title: 'Menu', payload: 'MAIN_MENU' }, { title: 'Panier', payload: 'CART' }]);
 }
 async function confirmTypedQuantity(psid, context, requestedQuantity) {
   const quantity = Math.max(1, Math.min(Number(requestedQuantity) || 1, Number(context.maxQuantity || 1), 99));
