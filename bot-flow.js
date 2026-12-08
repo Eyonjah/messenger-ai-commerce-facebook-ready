@@ -236,6 +236,27 @@ async function showDeliveryFees(psid, forCheckout = false) {
   await sendQuickReplies(psid, `Frais livraison voasoratra:\n${rateLines}\n\n${forCheckout ? 'Safidio ny faritra handefasana ny commande:' : 'Safidio ny faritra raha hijery ny tarif:'}`, rates.map(r => ({ title: r.area, payload: `AREA|${r.id}|${forCheckout ? 1 : 0}` })));
 }
 async function showCartAfterOrder(psid) { return mainMenu(psid, 'Miandry fanamarinana paiement ny commande.'); }
+async function notifyAdminOrder(orderCode) {
+  const adminPsid = process.env.ADMIN_MESSENGER_PSID;
+  if (!adminPsid) return;
+  const rows = await query(`SELECT o.*,c.full_name,c.phone FROM orders o
+    LEFT JOIN customers c ON c.psid=o.psid WHERE o.order_code=? LIMIT 1`, [orderCode]);
+  if (!rows.length) return;
+  const order = rows[0];
+  const items = await query(`SELECT oi.product_name,oi.quantity,oi.unit_price,oi.variant_attributes,p.image_url
+    FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=? ORDER BY oi.id`, [order.id]);
+  const lines = items.map(item => {
+    const attrs = item.variant_attributes ? (typeof item.variant_attributes === 'string' ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {};
+    return '• ' + item.product_name + ' ×' + item.quantity + (Object.keys(attrs).length ? ' (' + Object.entries(attrs).map(([k,v])=>k+': '+v).join(', ') + ')' : '') + ' — ' + Number(item.unit_price).toLocaleString('fr-FR') + ' Ar';
+  }).join('\n');
+  const detail = 'COMMANDE PAYÉE — ' + order.order_code + '\nClient: ' + (order.customer_name || order.full_name || '-') +
+    '\nTéléphone: ' + (order.phone || '-') + '\nMode: ' + order.delivery_type + '\nAdresse: ' + (order.delivery_address || '-') +
+    '\nFrais livraison: ' + Number(order.delivery_fee || 0).toLocaleString('fr-FR') + ' Ar\nTotal payé: ' + Number(order.total).toLocaleString('fr-FR') +
+    ' Ar\nArticles:\n' + lines;
+  await sendText(adminPsid, detail);
+  const firstImage = items.find(item => /^https:\/\//i.test(String(item.image_url || '')))?.image_url;
+  if (firstImage) await sendImage(adminPsid, firstImage);
+}
 async function startCheckout(psid) {
   const cart = await getCart(psid);
   if (!cart.length) return sendText(psid, 'Foana ny panier-nao. Misafidiana produit aloha.');
