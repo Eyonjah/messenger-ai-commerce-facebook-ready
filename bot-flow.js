@@ -447,6 +447,14 @@ async function handleText(psid, text) {
     await query('UPDATE customers SET phone=? WHERE psid=?', [phone, psid]);
     return createOrderAndRequestPayment(psid);
   }
+  if (convo.state === 'fulfillment_choice') {
+    if (/livraison|delivery/i.test(message)) return handlePayload(psid, 'DELIVERY');
+    if (/retrait|récupération|recuperation|pickup/i.test(message)) return handlePayload(psid, 'PICKUP');
+    return sendQuickReplies(psid, 'Safidio azafady ny fomba handraisanao ny commande:', [
+      { title: '🚚 Livraison', payload: 'DELIVERY' },
+      { title: '📍 Récupération / Pickup', payload: 'PICKUP' }
+    ]);
+  }
   if (convo.state === 'waiting_payment') {
     const reference = message.replace(/^ref(?:erence)?\s*[:#-]?\s*/i, '').trim().toUpperCase();
     if (!/^[A-Z0-9-]{6,80}$/.test(reference)) {
