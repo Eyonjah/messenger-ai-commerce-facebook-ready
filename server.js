@@ -125,11 +125,15 @@ app.post("/api/sms/incoming", async (req, res) => {
           await query(`INSERT INTO conversations (psid,handover,state,context_json) VALUES (?,0,'fulfillment_choice',?)
             ON DUPLICATE KEY UPDATE handover=0,state='fulfillment_choice',context_json=VALUES(context_json)`,
             [autoMatch.psid, JSON.stringify({ orderCode:autoMatch.orderCode })]);
-          await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
-          await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Ahoana no handraisanao azy?", [
-            { title:"Livraison", payload:"DELIVERY" },
-            { title:"Retrait / Pickup", payload:"PICKUP" }
-          ]);
+          try {
+            await sendText(autoMatch.psid, `Voamarina automatique ny paiement MVola ho an'ny commande ${autoMatch.orderCode}. Total voaray: ${autoMatch.total.toLocaleString("fr-FR")} Ar.`);
+          } catch (messageError) { console.error("Paid confirmation message failed:", messageError); }
+          try {
+            await sendQuickReplies(autoMatch.psid, "Efa voaloa ny commande. Safidio azafady ny fomba handraisanao azy:", [
+              { title:"🚚 Livraison", payload:"DELIVERY" },
+              { title:"📍 Récupération / Pickup", payload:"PICKUP" }
+            ]);
+          } catch (choiceError) { console.error("Fulfillment choice prompt failed:", choiceError); }
         } catch (notifyError) { console.error("Payment confirmation notification failed:", notifyError); }
       }
     }
@@ -142,26 +146,13 @@ app.post("/api/sms/incoming", async (req, res) => {
 
 app.get("/api/payment-sms", adminOnly, async (req, res) => {
   res.json(await query(
-    "SELECT id,sender,message_text,sent_stamp,received_stamp,sim_slot,review_status,linked_order_code,received_at FROM payment_sms ORDER BY received_at DESC LIMIT 100"
+    "SELECT id,sender,message_text,sent_stamp,received_stamp,sim_slot,transaction_reference,review_status,linked_order_code,received_at FROM payment_sms ORDER BY received_at DESC LIMIT 100"
   ));
 });
 
 app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
-  const { orderCode } = req.body || {};
-  if (!orderCode) return res.status(400).json({ error: "orderCode is required." });
-  const rows = await query("SELECT * FROM payment_sms WHERE id=?", [req.params.id]);
-  if (!rows.length) return res.status(404).json({ error: "SMS not found." });
-  const sms = rows[0];
-  if (sms.review_status === "linked") return res.status(409).json({ error: "SMS already linked to an order." });
-  // Human must verify the transaction in the operator's official app/account first.
-  const result = await markOrderPaid(orderCode);
-  await query(
-    "UPDATE payment_sms SET review_status='linked',linked_order_code=? WHERE id=?",
-    [orderCode, req.params.id]
-  );
-  res.json({ ok: true, ...result, note: "Admin-confirmed only. Verify the real transaction in the operator account before using this action." });
+  return res.status(410).json({ error: "Manual SMS linking is disabled. MVola SMS matching is automatic and single-use." });
 });
-
 // Improve a product description with AI while preserving only verified facts.
 app.post("/api/products/:id/improve-description", adminOnly, async (req, res) => {
   try {
@@ -633,6 +624,8 @@ app.get("/api/orders", adminOnly, async (req, res) => {
     for (const order of orders) {
       order.items = await query("SELECT product_name,quantity,unit_price,variant_id,variant_attributes FROM order_items WHERE order_id=? ORDER BY id", [order.id]);
       order.items = order.items.map(item => ({ ...item, attributes: item.variant_attributes ? (typeof item.variant_attributes === "string" ? JSON.parse(item.variant_attributes) : item.variant_attributes) : {} }));
+      order.payment_evidence = (await query("SELECT evidence_type,image_url,extracted_reference,extracted_amount,review_status,created_at FROM payment_evidence WHERE order_code=? LIMIT 1", [order.order_code]))[0] || null;
+      order.payment_sms = (await query("SELECT transaction_reference,received_at FROM payment_sms WHERE linked_order_code=? AND review_status='auto_paid' LIMIT 1", [order.order_code]))[0] || null;
     }
     res.json(orders);
   } catch (e) {
@@ -641,18 +634,10 @@ app.get("/api/orders", adminOnly, async (req, res) => {
   }
 });
 app.post("/api/orders/:code/mark-paid", adminOnly, async (req, res) => {
-  const result = await markOrderPaid(req.params.code);
-  const deletionResults = [];
-  for (const item of result.zeroStockPosts) {
-    try {
-      if (!process.env.PAGE_ACCESS_TOKEN) throw new Error("PAGE_ACCESS_TOKEN missing");
-      const version = process.env.META_GRAPH_VERSION || "v27.0";
-      const response = await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(item.postId)}?access_token=${encodeURIComponent(process.env.PAGE_ACCESS_TOKEN)}`, { method: "DELETE" });
-      const data = await response.json();
-      deletionResults.push({ postId: item.postId, deleted: response.ok, data });
-    } catch (e) { deletionResults.push({ postId: item.postId, deleted: false, error: e.message }); }
-  }
-  res.json({ ok: true, ...result, deletionResults, note: "Admin confirmation only; no payment API is connected." });
+  return res.status(410).json({ error: "Manual payment confirmation is disabled. Only a matching incoming MVola SMS can mark an order as paid." });
+});
+app.post("/api/payment-sms/:id/confirm", adminOnly, async (req, res) => {
+  return res.status(410).json({ error: "Manual SMS linking is disabled. MVola SMS matching is automatic and single-use." });
 });
 app.post("/api/handover/:psid", adminOnly, async (req, res) => {
   await query("INSERT INTO conversations (psid,handover,state,handover_started_at,admin_last_activity_at) VALUES (?,1,'human',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE handover=1,state='human',handover_started_at=CURRENT_TIMESTAMP,admin_last_activity_at=CURRENT_TIMESTAMP", [req.params.psid]);
