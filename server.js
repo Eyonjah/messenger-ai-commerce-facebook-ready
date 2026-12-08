@@ -812,7 +812,16 @@ app.use((error, req, res, next) => {
 const port = Number(process.env.PORT || 3000);
 if (require.main === module) {
   ensureDatabaseCompatibility().catch(error => console.error("[DB MIGRATION] Compatibility check failed:", error.message)).finally(() => {
-    app.listen(port, () => console.log(`Commerce bot running on http://localhost:${port}`));
+    app.listen(port, () => {
+      console.log(`Commerce bot running on http://localhost:${port}`);
+      if (process.env.PAGE_ACCESS_TOKEN) {
+        setupMessengerProfile()
+          .then(() => console.log("[MESSENGER] Get Started and persistent menu restored."))
+          .catch(error => console.error("[MESSENGER] Could not restore persistent menu:", error.message));
+      } else {
+        console.warn("[MESSENGER] PAGE_ACCESS_TOKEN missing; persistent menu setup skipped.");
+      }
+    });
     // Start background jobs only after the additive DB compatibility checks have run.
     cleanupExpiredPosters().catch(e => console.error("Initial poster cleanup:", e.message));
     setInterval(() => cleanupExpiredPosters().catch(e => console.error("Scheduled poster cleanup:", e.message)), 6 * 60 * 60 * 1000).unref();
