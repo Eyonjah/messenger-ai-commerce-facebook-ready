@@ -396,9 +396,29 @@ app.post("/api/campaigns", adminOnly, async (req, res) => {
   res.json({ ok: true, id: result.insertId, note: "Publicité voatahiry. Afaka avoaka automatique amin'ny Page rehefa voa-configurer ny Meta; ny Groupes kosa omanina ho publication manuelle." });
 });
 app.get("/api/campaigns", adminOnly, async (req, res) => {
-  const campaigns = await query(`SELECT c.*,p.name AS product_name,COALESCE((SELECT pa.image_url FROM poster_assets pa WHERE pa.product_id=p.id AND pa.expires_at>CURRENT_TIMESTAMP ORDER BY pa.id DESC LIMIT 1),p.image_url) AS image_url FROM ad_campaigns c JOIN products p ON p.id=c.product_id ORDER BY c.id DESC LIMIT 100`);
+  const campaigns = await query(`SELECT c.*,p.name AS product_name,COALESCE((SELECT pa.image_url FROM poster_assets pa WHERE pa.product_id=p.id AND pa.expires_at>CURRENT_TIMESTAMP ORDER BY pa.id DESC LIMIT 1),p.image_url) AS image_url FROM ad_campaigns c JOIN products p ON p.id=c.product_id WHERE c.archived_at IS NULL ORDER BY c.id DESC LIMIT 100`);
   for (const c of campaigns) c.groups = c.target_mode === "all" ? await query("SELECT id,name,group_url FROM facebook_groups WHERE is_active=1 ORDER BY name") : await query(`SELECT g.id,g.name,g.group_url FROM ad_campaign_groups x JOIN facebook_groups g ON g.id=x.group_id WHERE x.campaign_id=?`, [c.id]);
   res.json(campaigns);
+});
+
+// Archive old campaigns and attempt to remove their connected Page posts only after an explicit Dashboard action.
+app.post("/api/campaigns/archive-all", adminOnly, async (req, res) => {
+  const campaigns = await query("SELECT id,page_post_id FROM ad_campaigns WHERE archived_at IS NULL");
+  const schedules = await query("UPDATE product_ad_schedules SET is_enabled=0");
+  const results = [];
+  for (const campaign of campaigns) {
+    if (!campaign.page_post_id) { results.push({ id:campaign.id, result:"archived_no_page_post" }); continue; }
+    if (!process.env.PAGE_ACCESS_TOKEN) { results.push({ id:campaign.id, result:"page_token_missing" }); continue; }
+    try {
+      const version = process.env.META_GRAPH_VERSION || "v27.0";
+      const response = await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(campaign.page_post_id)}?access_token=${encodeURIComponent(process.env.PAGE_ACCESS_TOKEN)}`, { method:"DELETE", signal:AbortSignal.timeout(20000) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) { results.push({ id:campaign.id, result:"page_delete_failed", error:data.error?.message || "Meta delete failed" }); continue; }
+      results.push({ id:campaign.id, result:"page_post_deleted" });
+    } catch (error) { results.push({ id:campaign.id, result:"page_delete_failed", error:error.message }); }
+  }
+  await query("UPDATE ad_campaigns SET archived_at=CURRENT_TIMESTAMP WHERE archived_at IS NULL");
+  res.json({ ok:true, archived:campaigns.length, schedules_disabled:true, page_results:results, note:"Nafenina ny anciennes campagnes tao amin'ny Dashboard; noezahina nofafana tamin'ny Page ihany koa ireo post manana page_post_id. Jereo ny page_results raha nisy tsy voafafa." });
 });
 
 // Publish a saved campaign to the connected Facebook Page (not to Groups).
@@ -661,11 +681,33 @@ app.put("/api/products/:id", adminOnly, async (req, res) => {
   res.json({ ok: true });
 });
 app.delete("/api/products/:id", adminOnly, async (req, res) => {
-  // Soft delete: preserve foreign-key links, carts, order history and campaign history.
   const exists = await query("SELECT id FROM products WHERE id=?", [req.params.id]);
   if (!exists.length) return res.status(404).json({ error: "Produit tsy hita." });
-  await query("UPDATE products SET is_active=0 WHERE id=?", [req.params.id]);
-  res.json({ ok: true, deleted: "deactivated", note: "Produit natao inactif; voatahiry ny commandes sy historique." });
+  await query("UPDATE products SET is_active=0,deleted_at=CURRENT_TIMESTAMP WHERE id=?", [req.params.id]);
+  await query("UPDATE product_ad_schedules SET is_enabled=0 WHERE product_id=?", [req.params.id]);
+  res.json({ ok: true, deleted: "trash", restore_days: 30, note: "Produit nafindra ao amin'ny corbeille 30 jours; voatahiry ny commandes sy historique." });
+});
+app.get("/api/products/trash", adminOnly, async (req, res) => {
+  res.json(await query("SELECT id,name,image_url,deleted_at,DATEDIFF(DATE_ADD(deleted_at,INTERVAL 30 DAY),CURRENT_TIMESTAMP) AS days_left FROM products WHERE deleted_at IS NOT NULL AND deleted_at>=DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 30 DAY) ORDER BY deleted_at DESC"));
+});
+app.post("/api/products/:id/restore", adminOnly, async (req, res) => {
+  const rows = await query("SELECT id FROM products WHERE id=? AND deleted_at IS NOT NULL AND deleted_at>=DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 30 DAY)", [req.params.id]);
+  if (!rows.length) return res.status(404).json({ error: "Tsy hita ao amin'ny corbeille na efa mihoatra ny 30 jours." });
+  await query("UPDATE products SET is_active=1,deleted_at=NULL WHERE id=?", [req.params.id]);
+  res.json({ ok: true, note: "Naverina tao amin'ny catalogue ilay produit." });
+});
+app.delete("/api/products/:id/permanent", adminOnly, async (req, res) => {
+  const rows = await query("SELECT id FROM products WHERE id=? AND deleted_at IS NOT NULL AND deleted_at<DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 30 DAY)", [req.params.id]);
+  if (!rows.length) return res.status(409).json({ error: "Tsy azo fafana définitivement raha mbola ao anatin'ny 30 jours." });
+  const used = await query("SELECT (SELECT COUNT(*) FROM order_items WHERE product_id=?) AS orders_count,(SELECT COUNT(*) FROM ad_campaigns WHERE product_id=?) AS campaigns_count", [req.params.id, req.params.id]);
+  if (Number(used[0].orders_count)||Number(used[0].campaigns_count)) return res.status(409).json({ error: "Tazonina ho archive ity produit ity satria mbola misy historique commande na publicité mifandray aminy." });
+  await query("DELETE FROM carts WHERE product_id=?", [req.params.id]);
+  await query("DELETE FROM poster_assets WHERE product_id=?", [req.params.id]);
+  await query("DELETE FROM product_ad_schedules WHERE product_id=?", [req.params.id]);
+  await query("DELETE FROM product_photos WHERE product_id=?", [req.params.id]);
+  await query("DELETE FROM product_variants WHERE product_id=?", [req.params.id]);
+  await query("DELETE FROM products WHERE id=?", [req.params.id]);
+  res.json({ ok: true, note: "Produit voafafa définitivement." });
 });
 // Product variant management: only combinations with positive stock are offered to customers.
 app.get("/api/products/:id/variants", adminOnly, async (req, res) => {
@@ -796,6 +838,8 @@ async function ensureColumn(table, column, definition) {
 }
 async function ensureDatabaseCompatibility() {
   // Safe additive checks for databases upgraded from earlier bot versions.
+  await ensureColumn("products", "deleted_at", "DATETIME NULL");
+  await ensureColumn("ad_campaigns", "archived_at", "DATETIME NULL");
   for (const [column, definition] of Object.entries({
     client_code: "VARCHAR(32) NULL", full_name: "VARCHAR(180) NULL", phone: "VARCHAR(40) NULL",
     delivery_address: "TEXT NULL", preferred_language: "VARCHAR(8) NULL"
