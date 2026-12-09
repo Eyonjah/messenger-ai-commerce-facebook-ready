@@ -687,6 +687,11 @@ app.delete("/api/products/:id", adminOnly, async (req, res) => {
   await query("UPDATE product_ad_schedules SET is_enabled=0 WHERE product_id=?", [req.params.id]);
   res.json({ ok: true, deleted: "trash", restore_days: 30, note: "Produit nafindra ao amin'ny corbeille 30 jours; voatahiry ny commandes sy historique." });
 });
+app.post("/api/products/archive-all", adminOnly, async (req, res) => {
+  const result = await query("UPDATE products SET is_active=0,deleted_at=CURRENT_TIMESTAMP WHERE deleted_at IS NULL");
+  await query("UPDATE product_ad_schedules SET is_enabled=0");
+  res.json({ ok:true, moved_to_trash:result.affectedRows, restore_days:30, note:"Nafindra ao amin'ny corbeille daholo ny produits; tsy voafafa ny commandes sy paiements." });
+});
 app.get("/api/products/trash", adminOnly, async (req, res) => {
   res.json(await query("SELECT id,name,image_url,deleted_at,DATEDIFF(DATE_ADD(deleted_at,INTERVAL 30 DAY),CURRENT_TIMESTAMP) AS days_left FROM products WHERE deleted_at IS NOT NULL AND deleted_at>=DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 30 DAY) ORDER BY deleted_at DESC"));
 });
