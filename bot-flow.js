@@ -494,7 +494,7 @@ async function handleText(psid, text) {
   if (/admin|humain|responsable/i.test(message)) return handlePayload(psid, 'HUMAN_HANDOVER');
   if (Number(convo.handover) === 1) return; // Silence while the human admin is handling the chat.
   const context = parseContext(convo);
-  const suppliedUrl = message.match(/https?:\\/\\/[^\\s]+/i)?.[0];
+  const suppliedUrl = message.match(/https?:\/\/[^\s]+/i)?.[0];
   if (suppliedUrl) {
     const matches = await listProducts(suppliedUrl);
     if (matches.length) return showProducts(psid, suppliedUrl);
@@ -676,7 +676,7 @@ async function handleText(psid, text) {
   // Exact product link or product-name search.
   const products = await listProducts(message);
   if (products.length && (message.length > 2)) return showProducts(psid, message);
-  if (message.split(/\\s+/).length >= 2) {
+  if (message.split(/\s+/).length >= 2) {
     const matches = await listProducts(message);
     if (matches.length) return showProducts(psid, message);
   }
@@ -767,7 +767,7 @@ async function handleMessengerEvent(psid, event) {
     }
     if (attachment.type === 'fallback') {
       const sharedText = String(event.message.text || '').trim();
-      const sharedUrl = sharedText.match(/https?:\\/\\/[^\\s]+/i)?.[0];
+      const sharedUrl = sharedText.match(/https?:\/\/[^\s]+/i)?.[0];
       if (sharedUrl) {
         const matches = await listProducts(sharedUrl);
         if (matches.length) return showProducts(psid, sharedUrl);
