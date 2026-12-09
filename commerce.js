@@ -12,8 +12,16 @@ function variantKey(attributes) { return JSON.stringify(normalizeAttributes(attr
 
 async function listProducts(search = '') {
   const params = [];
-  let where = 'p.is_active=1';
-  if (search) { where += ' AND (p.name LIKE ? OR p.description LIKE ? OR p.product_url LIKE ?)'; params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+  let where = 'p.is_active=1 AND p.deleted_at IS NULL';
+  if (search) {
+    const stop = new Set(['mitady','mila','tadiaviko','tadiavina','azafady','mba','omeo','asehoy','show','find','search','the','and','for','with','please','any','want','looking','item','produit','entana']);
+    const terms = String(search).toLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [];
+    const keywords = [...new Set(terms.filter(term => !stop.has(term)))].slice(0, 8);
+    if (!keywords.length) return [];
+    const clauses = keywords.map(() => '(p.name LIKE ? OR p.description LIKE ? OR p.product_url LIKE ?)');
+    where += ' AND (' + clauses.join(' OR ') + ')';
+    for (const term of keywords) params.push('%'+term+'%', '%'+term+'%', '%'+term+'%');
+  }
   return query(`SELECT p.id,p.name,p.description,p.image_url,p.product_url,p.price_display,p.stock,
     CASE WHEN EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id)
       THEN (SELECT COALESCE(SUM(v2.stock),0) FROM product_variants v2 WHERE v2.product_id=p.id AND v2.is_active=1)
