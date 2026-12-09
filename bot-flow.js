@@ -494,6 +494,13 @@ async function handleText(psid, text) {
   if (/admin|humain|responsable/i.test(message)) return handlePayload(psid, 'HUMAN_HANDOVER');
   if (Number(convo.handover) === 1) return; // Silence while the human admin is handling the chat.
   const context = parseContext(convo);
+  const suppliedUrl = message.match(/https?:\\/\\/[^\\s]+/i)?.[0];
+  if (suppliedUrl) {
+    const matches = await listProducts(suppliedUrl);
+    if (matches.length) return showProducts(psid, suppliedUrl);
+    return sendText(psid, "Tsy nahita lien mifanaraka amin'ny produit ao amin'ny catalogue aho. Andramo alefa ny sary na soraty ny anaran'ilay entana.");
+  }
+
   if (convo.state === 'prepay_name') {
     if (message.length < 2) return sendQuickReplies(psid, 'Ampidiro azafady ny anarana feno.', [{ title: 'Annuler', payload: 'CANCEL_STEP' }, { title: 'Menu', payload: 'MAIN_MENU' }]);
     await query('UPDATE customers SET full_name=? WHERE psid=?', [message, psid]);
@@ -669,6 +676,10 @@ async function handleText(psid, text) {
   // Exact product link or product-name search.
   const products = await listProducts(message);
   if (products.length && (message.length > 2)) return showProducts(psid, message);
+  if (message.split(/\\s+/).length >= 2) {
+    const matches = await listProducts(message);
+    if (matches.length) return showProducts(psid, message);
+  }
   const all = await listProducts();
   try {
     const reply = await answerWithGemini({ message, products: all });
@@ -754,7 +765,15 @@ async function handleMessengerEvent(psid, event) {
         return sendText(psid, 'Voaray ny sarinao fa tsy afaka namantatra azy aho amin’izao. Azonao soratana ny anaran’ilay produit na ny antsipiriany tadiavinao.');
       }
     }
-    if (attachment.type === 'fallback') return sendText(psid, 'Voaray ny lien na attachment. Raha lien produit no alefanao dia hiezaka hitady azy ao amin’ny catalogue aho; azonao ampiana anaran’ilay entana koa.');
+    if (attachment.type === 'fallback') {
+      const sharedText = String(event.message.text || '').trim();
+      const sharedUrl = sharedText.match(/https?:\\/\\/[^\\s]+/i)?.[0];
+      if (sharedUrl) {
+        const matches = await listProducts(sharedUrl);
+        if (matches.length) return showProducts(psid, sharedUrl);
+      }
+      return sendText(psid, 'Voaray ny lien na attachment. Tsy mbola nahita produit mifanaraka amin’io lien io aho; andramo alefa ny sary na soraty ny anarana/mot-clé.');
+    }
   }
   if (event.message?.text) return handleText(psid, event.message.text);
   return mainMenu(psid);
