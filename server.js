@@ -693,7 +693,7 @@ app.post("/api/products/archive-all", adminOnly, async (req, res) => {
   res.json({ ok:true, moved_to_trash:result.affectedRows, restore_days:30, note:"Nafindra ao amin'ny corbeille daholo ny produits; tsy voafafa ny commandes sy paiements." });
 });
 app.get("/api/products/trash", adminOnly, async (req, res) => {
-  res.json(await query("SELECT id,name,image_url,deleted_at,DATEDIFF(DATE_ADD(deleted_at,INTERVAL 30 DAY),CURRENT_TIMESTAMP) AS days_left FROM products WHERE deleted_at IS NOT NULL AND deleted_at>=DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 30 DAY) ORDER BY deleted_at DESC"));
+  res.json(await query("SELECT id,name,image_url,deleted_at,DATEDIFF(DATE_ADD(deleted_at,INTERVAL 30 DAY),CURRENT_TIMESTAMP) AS days_left FROM products WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"));
 });
 app.post("/api/products/:id/restore", adminOnly, async (req, res) => {
   const rows = await query("SELECT id FROM products WHERE id=? AND deleted_at IS NOT NULL AND deleted_at>=DATE_SUB(CURRENT_TIMESTAMP,INTERVAL 30 DAY)", [req.params.id]);
