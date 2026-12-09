@@ -15,7 +15,7 @@ async function listProducts(search = '') {
   let where = 'p.is_active=1 AND p.deleted_at IS NULL';
   if (search) {
     const stop = new Set(['mitady','mila','tadiaviko','tadiavina','azafady','mba','omeo','asehoy','show','find','search','the','and','for','with','please','any','want','looking','item','produit','entana']);
-    const terms = String(search).toLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [];
+    const terms = String(search).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
     const keywords = [...new Set(terms.filter(term => !stop.has(term)))].slice(0, 8);
     if (!keywords.length) return [];
     const clauses = keywords.map(() => '(p.name LIKE ? OR p.description LIKE ? OR p.product_url LIKE ?)');
