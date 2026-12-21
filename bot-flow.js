@@ -790,17 +790,26 @@ async function handleMessengerEvent(psid, event) {
       }
       try {
         const products = await listProducts();
-        const raw = await analyzeImageWithFallback(attachment.payload.url, products, event.message.text || '');
-        const cleaned = String(raw).replace(/^\`\`\`json\\s*/i, '').replace(/\`\`\`\\s*$/, '').trim();
-        const match = cleaned.match(/\\{[\\s\\S]*\\}/);
-        const data = match ? JSON.parse(match[0]) : {};
-        const product = products.find(p => Number(p.id) === Number(data.product_id));
-        if (product) {
-          await sendText(psid, `Mety ho ${product.name} ilay entana hita amin’ny sary. Ity ny produit ao amin’ny catalogue:`);
-          return showProducts(psid, product.name);
+        for (const product of products) {
+          const variants = await query('SELECT attributes_json FROM product_variants WHERE product_id=? AND is_active=1 AND stock>0 LIMIT 12', [product.id]);
+          product.match_attributes = variants.map(v => {
+            const attrs = typeof v.attributes_json === 'string' ? JSON.parse(v.attributes_json) : v.attributes_json;
+            return Object.values(attrs || {}).join('/');
+          }).filter(Boolean).join(', ');
         }
-        await sendText(psid, 'Voaray ny sary, saingy tsy nahita produit tena azo antoka mifanaraka aminy aho. Ireto ny entana misy stock azonao jerena:');
-        return showProducts(psid);
+        const raw = await analyzeImageWithFallback(attachment.payload.url, products, event.message.text || '');
+        const cleaned = String(raw).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        const match = cleaned.match(/\{[\s\S]*\}/);
+        const data = match ? JSON.parse(match[0]) : {};
+        const ids = Array.isArray(data.product_ids) ? data.product_ids.map(Number) : [Number(data.product_id)].filter(Boolean);
+        const matched = ids.map(id => products.find(p => Number(p.id) === id)).filter(Boolean);
+        if (matched.length) {
+          await sendText(psid, `📸 Nampitaha ny sary tamin'ny catalogue aho. Ireto ny ${matched.length} produit tena akaiky hitako:`);
+          for (const product of matched.slice(0,3)) await showProducts(psid, product.name);
+          return;
+        }
+        await sendText(psid, 'Voaray ny sary, fa tsy mbola nahita produit tena mifanaraka ao amin’ny catalogue aho. Andramo sary mazava kokoa na ampio teny fanazavana.');
+        return;
       } catch (error) {
         console.warn('[BOT FLOW] Image matching failed:', error.message);
         return sendText(psid, 'Voaray ny sarinao fa tsy afaka namantatra azy aho amin’izao. Azonao soratana ny anaran’ilay produit na ny antsipiriany tadiavinao.');
