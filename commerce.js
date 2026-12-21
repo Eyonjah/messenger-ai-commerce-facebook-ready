@@ -25,7 +25,7 @@ async function listProducts(search = '') {
         const m = (parsed.pathname + parsed.search).match(/(?:posts|videos|photos|permalink|story_fbid|fbid)[\/=.-]+(\d{5,})/i);
         postId = m?.[1] || '';
       } catch {}
-      where += ' AND (p.product_url LIKE ? OR (?<>'' AND p.facebook_post_id=?))';
+      where += " AND (p.product_url LIKE ? OR (? <> '' AND p.facebook_post_id=?))";
       params.push('%' + url + '%', postId, postId);
     } else {
       const stop = new Set(['mitady','mila','tadiaviko','tadiavina','azafady','mba','omeo','asehoy','show','find','search','the','and','for','with','please','any','want','looking','item','produit','entana','https','http','www','ilay','ireo','misy','ve','sao','mba']);
