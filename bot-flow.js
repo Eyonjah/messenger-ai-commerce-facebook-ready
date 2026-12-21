@@ -31,7 +31,7 @@ function parseContext(row) {
 }
 async function getConversation(psid) {
   const rows = await query('SELECT * FROM conversations WHERE psid=?', [psid]);
-  const row = rows[0] || { handover: 0, state: 'chat', context_json: null };
+  const row = rows[0] || { handover: 0, state: 'chat', context_json: null, bot_enabled: 0, welcome_sent: 0 };
   if (Number(row.handover) === 1) {
     const last = row.admin_last_activity_at || row.handover_started_at || row.updated_at;
     const lastMs = last ? new Date(last).getTime() : Date.now();
@@ -356,7 +356,7 @@ async function handlePayload(psid, payload, text = '') {
     return sendText(psid, 'Efa nalefa hojerena amin’ny admin ny paiement-nao. Hiato aloha ny bot mandra-pamalian’ny admin. Aza mandefa référence na capture fanindroany.');
   }
   if (payload === 'WHATSAPP_CONTACT') return sendText(psid, 'Afaka mifandray aminay amin’ny WhatsApp ianao: https://wa.me/261344675687 (034 46 756 87).');
-  if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
+  if (payload === 'BOT_RESUME') { await saveConversation(psid, { handover: false, state: 'chat', context: {} }); await query('UPDATE conversations SET bot_enabled=1 WHERE psid=?', [psid]); return mainMenu(psid, 'Niverina ny Bot Assistance. Inona no ilainao?'); }
   if (payload === 'HUMAN_HANDOVER') {
     await saveConversation(psid, { handover: true, state: 'human', context: {}, startHandover: true });
     const adminPsid = process.env.ADMIN_MESSENGER_PSID;
@@ -689,9 +689,35 @@ async function handleText(psid, text) {
 async function handleMessengerEvent(psid, event) {
   const customer = await ensureCustomer(psid);
   const incomingPayload = event.postback?.payload || event.message?.quick_reply?.payload || '';
-  const incomingText = String(event.message?.text || '').trim().toLowerCase();
-  const currentConversation = await getConversation(psid);
-  if (Number(currentConversation.handover) === 1 && incomingPayload !== 'BOT_RESUME' && !['bot','reprendre',"hiverina amin'ny bot"].includes(incomingText)) return;
+  const rawText = String(event.message?.text || '').trim();
+  const incomingText = rawText.toLowerCase();
+  let currentConversation = await getConversation(psid);
+
+  // Explicit per-customer AI activation/deactivation commands work even while the bot is off.
+  if (/^!bot$/i.test(rawText)) {
+    await saveConversation(psid, { handover: false, state: 'chat', context: {} });
+    await query('UPDATE conversations SET bot_enabled=1 WHERE psid=?', [psid]);
+    currentConversation = await getConversation(psid);
+    if (!customer?.preferred_language) return sendLanguageChoice(psid);
+    return mainMenu(psid, '🤖 Efa mandeha ny Assistant AI. Inona no azoko anampiana anao?');
+  }
+  if (/^!stop$/i.test(rawText)) {
+    await saveConversation(psid, { handover: false, state: 'chat', context: {} });
+    await query('UPDATE conversations SET bot_enabled=0 WHERE psid=?', [psid]);
+    return sendText(psid, '⏸️ Najanona ny bot. Afaka mamaly anao mivantana ny admin. Raha te hampandeha azy indray ianao dia soraty hoe !bot.');
+  }
+  if (/^!admin$/i.test(rawText)) return handlePayload(psid, 'HUMAN_HANDOVER');
+
+  // Send the usage instructions once, on the customer's first inbound message.
+  if (!Number(currentConversation.welcome_sent || 0)) {
+    await saveConversation(psid, { state: 'chat', context: {} });
+    await query('UPDATE conversations SET welcome_sent=1 WHERE psid=?', [psid]);
+    return sendText(psid, '👋 Tongasoa eto amin’ny pejinay!\n\n🤖 Raha hampiasa ny Assistant AI dia soraty: !bot\n⏸️ Raha hampiato azy: !stop\n👤 Raha mila mpikarakara mivantana: !admin\n\nRaha tsy miantso ny bot ianao dia tsy hamaly automatique izy; afaka mamaly anao mivantana ny admin.');
+  }
+
+  currentConversation = await getConversation(psid);
+  if (Number(currentConversation.handover) === 1 && incomingPayload !== 'BOT_RESUME') return;
+  if (!Number(currentConversation.bot_enabled || 0) && incomingPayload !== 'BOT_RESUME') return;
   if (!customer?.preferred_language && !String(incomingPayload).startsWith('LANG_')) return sendLanguageChoice(psid);
   if (event.postback?.payload) return handlePayload(psid, String(event.postback.payload));
   const quickPayload = event.message?.quick_reply?.payload;
