@@ -2,7 +2,7 @@ const { query } = require('./db');
 const crypto = require('crypto');
 const { autoMatchMVolaPayment } = require('./services/payment/auto-match');
 const { answerWithGemini, analyzeImageWithFallback, extractPublicProductLinkText, matchCatalogueProductsFromText, extractPaymentEvidenceFromImage } = require('./gemini');
-const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
+const { listProducts, listCatalogueForMatching, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
 const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
 const PAYMENT_ACCOUNT = require('./services/payment/payment-account');
 
@@ -500,7 +500,7 @@ async function handleText(psid, text) {
     if (exact.length) return showProducts(psid, suppliedUrl);
     try {
       const linkInfo = await extractPublicProductLinkText(suppliedUrl);
-      const catalogue = await listProducts();
+      const catalogue = await listCatalogueForMatching();
       const matched = await matchCatalogueProductsFromText(linkInfo.text + '\\nLien: ' + suppliedUrl, catalogue);
       const ids = Array.isArray(matched.product_ids) ? matched.product_ids.map(Number) : [];
       const valid = ids.map(id => catalogue.find(p => Number(p.id) === id)).filter(Boolean);
@@ -789,7 +789,7 @@ async function handleMessengerEvent(psid, event) {
         }
       }
       try {
-        const products = await listProducts();
+        const products = await listCatalogueForMatching();
         for (const product of products) {
           const variants = await query('SELECT attributes_json FROM product_variants WHERE product_id=? AND is_active=1 AND stock>0 LIMIT 12', [product.id]);
           product.match_attributes = variants.map(v => {
