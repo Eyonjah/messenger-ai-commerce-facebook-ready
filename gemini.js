@@ -233,8 +233,9 @@ ${catalogue}`;
   if (process.env.GROQ_API_KEY) {
     try {
       const configured = process.env.GROQ_VISION_MODEL || '';
-      const model = configured && !/gpt-oss|llama-3\.3|compound/i.test(configured)
-        ? configured : 'meta-llama/llama-4-scout-17b-16e-instruct';
+      // Groq's supported multimodal model; ignore legacy/text-only Llama and GPT-OSS overrides.
+      const model = configured && !/gpt-oss|llama|compound/i.test(configured)
+        ? configured : 'qwen/qwen3.8-27b';
       const response = await fetch(GROQ_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
