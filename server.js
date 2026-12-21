@@ -870,6 +870,8 @@ async function ensureDatabaseCompatibility() {
   await ensureColumn("order_items", "variant_id", "BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER product_id");
   await ensureColumn("order_items", "variant_attributes", "JSON NULL AFTER variant_id");
   await ensureColumn("conversations", "context_json", "JSON NULL AFTER state");
+  await ensureColumn("conversations", "bot_enabled", "TINYINT(1) NOT NULL DEFAULT 0");
+  await ensureColumn("conversations", "welcome_sent", "TINYINT(1) NOT NULL DEFAULT 0");
   await ensureColumn("conversations", "handover_started_at", "DATETIME NULL AFTER context_json");
   await ensureColumn("conversations", "admin_last_activity_at", "DATETIME NULL AFTER handover_started_at");
 
