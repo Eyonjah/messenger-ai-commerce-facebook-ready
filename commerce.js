@@ -59,6 +59,17 @@ async function listProducts(search = '') {
       OR (NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id) AND p.stock>0))
     ORDER BY ${orderBy} LIMIT 10`, params);
 }
+async function listCatalogueForMatching(limit = 120) {
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 120, 200));
+  return query(`SELECT p.id,p.name,p.description,p.image_url,p.product_url,p.facebook_post_id,p.price_display,p.stock,
+    CASE WHEN EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id)
+      THEN (SELECT COALESCE(SUM(v2.stock),0) FROM product_variants v2 WHERE v2.product_id=p.id AND v2.is_active=1)
+      ELSE p.stock END AS available_stock
+    FROM products p WHERE p.is_active=1 AND p.deleted_at IS NULL
+    AND ((EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id) AND EXISTS(SELECT 1 FROM product_variants v2 WHERE v2.product_id=p.id AND v2.is_active=1 AND v2.stock>0))
+      OR (NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id) AND p.stock>0))
+    ORDER BY p.updated_at DESC,p.id DESC LIMIT ${safeLimit}`);
+}
 async function getProductVariants(productId) {
   const rows = await query('SELECT id,product_id,attributes_json,stock,is_active FROM product_variants WHERE product_id=? AND is_active=1 AND stock>0 ORDER BY id', [productId]);
   return rows.map(row => ({ ...row, attributes: typeof row.attributes_json === 'string' ? JSON.parse(row.attributes_json) : row.attributes_json }));
@@ -224,4 +235,4 @@ async function markOrderPaid(orderCode) {
   } catch (error) { await conn.rollback(); throw error; }
   finally { conn.release(); }
 }
-module.exports = { listProducts, getProductVariants, getVariantSelection, saveProductVariants, addToCart, getCart, clearCart, createPendingOrder, markOrderPaid };
+module.exports = { listProducts, listCatalogueForMatching, getProductVariants, getVariantSelection, saveProductVariants, addToCart, getCart, clearCart, createPendingOrder, markOrderPaid };
