@@ -99,7 +99,7 @@ async function addToCart(psid, productId, quantity, variantId = 0, unitPrice = n
       const [vars] = await conn.execute('SELECT id FROM product_variants WHERE product_id=? LIMIT 1', [productId]);
       if (vars.length) throw new Error('Misafidiana couleur/taille/pointure aloha.');
     }
-    const [existing] = await conn.execute('SELECT id,quantity FROM carts WHERE psid=? AND product_id=? AND variant_id=? FOR UPDATE', [psid, productId, Number(variantId) || 0]);
+    const [existing] = await conn.execute('SELECT id,quantity FROM carts WHERE psid=? AND product_id=? AND COALESCE(variant_id,0)=? ORDER BY id DESC LIMIT 1 FOR UPDATE', [psid, productId, Number(variantId) || 0]);
     const combined = (existing[0]?.quantity || 0) + quantity;
     if (available < combined) {
       const remaining = Math.max(0, available - Number(existing[0]?.quantity || 0));
@@ -117,11 +117,13 @@ async function addToCart(psid, productId, quantity, variantId = 0, unitPrice = n
 }
 async function clearCart(psid) { await query('DELETE FROM carts WHERE psid=?', [psid]); return { ok: true }; }
 async function getCart(psid) {
-  const rows = await query(`SELECT c.product_id,c.variant_id,c.quantity,c.unit_price,p.name,p.price_display,
-    CASE WHEN c.variant_id>0 THEN v.stock ELSE p.stock END AS stock,
-    CASE WHEN c.variant_id>0 THEN v.attributes_json ELSE NULL END AS attributes_json
+  // COALESCE keeps older cart rows with a NULL variant_id visible as the default variant (0).
+  const rows = await query(`SELECT c.product_id,COALESCE(c.variant_id,0) AS variant_id,c.quantity,c.unit_price,p.name,p.price_display,
+    CASE WHEN COALESCE(c.variant_id,0)>0 THEN v.stock ELSE p.stock END AS stock,
+    CASE WHEN COALESCE(c.variant_id,0)>0 THEN v.attributes_json ELSE NULL END AS attributes_json
     FROM carts c JOIN products p ON p.id=c.product_id
-    LEFT JOIN product_variants v ON v.id=c.variant_id WHERE c.psid=? ORDER BY c.id`, [psid]);
+    LEFT JOIN product_variants v ON v.id=COALESCE(c.variant_id,0) AND v.product_id=c.product_id
+    WHERE c.psid=? ORDER BY c.id`, [psid]);
   return rows.map(r => ({ ...r, attributes: r.attributes_json ? (typeof r.attributes_json === 'string' ? JSON.parse(r.attributes_json) : r.attributes_json) : {} }));
 }
 async function createPendingOrder(psid, deliveryType, address = '', deliveryFee = 0) {
