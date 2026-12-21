@@ -111,8 +111,10 @@ async function extractPublicProductLinkText(link) {
   const html = (await response.text()).slice(0, 1200000);
   const decode = value => String(value || '').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#039;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
   const meta = key => {
-    const re = new RegExp('<meta[^>]+(?:property|name)=["\\']'+key+'["\\'][^>]+content=["\\']([^"\\']*)["\\']|<meta[^>]+content=["\\']([^"\\']*)["\\'][^>]+(?:property|name)=["\\']'+key+'["\\']','i');
-    const m = html.match(re); return decode(m?.[1] || m?.[2] || '');
+    const escaped = key.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+    const first = new RegExp(`<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']*)["']`, 'i');
+    const second = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`, 'i');
+    return decode(html.match(first)?.[1] || html.match(second)?.[1] || '');
   };
   const title = meta('og:title') || decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '');
   const description = meta('og:description') || meta('description');
