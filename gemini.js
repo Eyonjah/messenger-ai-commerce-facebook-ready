@@ -95,6 +95,45 @@ async function generateTextWithFallback(prompt, options = {}) {
   return result.text || '';
 }
 
+
+async function extractPublicProductLinkText(link) {
+  const parsed = new URL(String(link));
+  if (!['http:','https:'].includes(parsed.protocol)) throw new Error('Lien non valide.');
+  const host = parsed.hostname.toLowerCase().replace(/^www\./,'');
+  const allowed = ['facebook.com','m.facebook.com','fb.watch','fb.me','instagram.com','tiktok.com','vm.tiktok.com','youtube.com','youtu.be'];
+  if (!allowed.some(domain => host === domain || host.endsWith('.'+domain))) throw new Error('Lien externe tsy tohanan’ny analyse automatique.');
+  const response = await fetch(parsed.toString(), {
+    redirect: 'follow',
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CatalogueAssistant/1.0)', 'Accept': 'text/html,application/xhtml+xml' },
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error('Tsy azo vakina ampahibemaso ilay publication.');
+  const html = (await response.text()).slice(0, 1200000);
+  const decode = value => String(value || '').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#039;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+  const meta = key => {
+    const re = new RegExp('<meta[^>]+(?:property|name)=["\\']'+key+'["\\'][^>]+content=["\\']([^"\\']*)["\\']|<meta[^>]+content=["\\']([^"\\']*)["\\'][^>]+(?:property|name)=["\\']'+key+'["\\']','i');
+    const m = html.match(re); return decode(m?.[1] || m?.[2] || '');
+  };
+  const title = meta('og:title') || decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '');
+  const description = meta('og:description') || meta('description');
+  const text = [title,description].filter(Boolean).join('\n').slice(0,2500);
+  if (!text) throw new Error('Tsy misy texte public azo vakina ao amin’ilay lien.');
+  return { title, description, text, finalUrl: response.url };
+}
+async function matchCatalogueProductsFromText(description, products) {
+  const catalogue = (products || []).map(p => `ID ${p.id}: ${p.name}; description: ${p.description || '-'}; product link: ${p.product_url || '-'}; stock: ${p.available_stock ?? p.stock}`).join('\n');
+  const prompt = `Ampifandraiso amin'ny catalogue ireo produit voalaza amin'ity texte/lien ity. Mety tsy hitovy tanteraka ny anarana: ampiasao ny karazana entana, loko, marika, teny mitovy hevitra ary antsipiriany. Aza mamorona ID. Avereno JSON fotsiny: {"product_ids":[number],"reason":"..."}. Ataovy laharana voalohany ny tena mifanaraka indrindra; 3 farafahabetsany. Raha tsy misy mifanaraka dia product_ids=[].
+TEXTE AVY AMIN'NY LIEN/CLIENT:
+${String(description || '').slice(0,3000)}
+CATALOGUE:
+${catalogue}`;
+  const raw = await generateTextWithFallback(prompt, { model: process.env.GEMINI_MODEL || 'gemini-3.8-flash' });
+  const cleaned = String(raw).replace(/\`\`\`json\s*/i,'').replace(/\`\`\`\s*$/,'').trim();
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (!match) throw new Error('Tsy nahazo valiny JSON tamin’ny analyse catalogue.');
+  return JSON.parse(match[0]);
+}
+
 async function extractPaymentEvidenceFromImage(imageUrl, caption = '') {
   const prompt = `Vakio ho OCR ny porofo paiement MVola. Mety ho capture avy amin'ny SMS na avy amin'ny application MVola ilay sary.
 ZAVA-DEHIBE amin'ny reçu application:
@@ -270,4 +309,4 @@ async function answerWithGemini({ message, products, history = [] }) {
     throw error;
   }
 }
-module.exports = { answerWithGemini, analyzeImageWithFallback, extractProductInfoFromImage, extractPaymentEvidenceFromImage, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
+module.exports = { answerWithGemini, analyzeImageWithFallback, extractPublicProductLinkText, matchCatalogueProductsFromText, extractProductInfoFromImage, extractPaymentEvidenceFromImage, generateContentWithRetry, generateContentWithFallback, generateTextWithFallback, isTemporaryGeminiError, isQuotaError };
