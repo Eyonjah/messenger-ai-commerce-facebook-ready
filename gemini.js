@@ -212,27 +212,42 @@ Hafatra miaraka amin'ny sary: ${caption || '-'}`;
 }
 
 async function analyzeImageWithFallback(imageUrl, products, caption = '') {
-  const catalogue = (products || []).map(p => `ID ${p.id}: ${p.name}; description: ${p.description || '-'}; stock: ${p.available_stock ?? p.stock}`).join('\n');
-  const prompt = `Ampitahao amin'ny catalogue eto ambany ny entana hita amin'ny sary. Raha misy tena mifanaraka dia avereno ny ID marina. Aza mamorona ID na produit. Raha tsy azonao antoka dia product_id=null. Valio JSON ihany: {"product_id": number|null, "reason": "..."}. Hafatra/caption client: ${caption || '-'}\nCATALOGUE:\n${catalogue}`;
+  const catalogue = (products || []).map(p => `ID ${p.id}: ${p.name}; description: ${p.description || '-'}; options/couleurs/tailles: ${p.match_attributes || '-'}; stock: ${p.available_stock ?? p.stock}`).join('\n');
+  const prompt = `Jereo tsara ny sary: fantaro aloha ny karazana entana, endrika, loko, motif, fitaovana hita maso ary antsipiriany. Ampitahao amin'ny catalogue. Aza mitaky anarana mitovy tanteraka; mitadiava zavatra mitovy hevitra sy mitovy endrika. Aza misafidy noho ny loko irery raha hafa karazana ilay entana. Avereno ny ID 1 hatramin'ny 3 izay tena akaiky, araka ny filaharany. Aza mamorona ID. Raha tsy misy tena mifanaraka dia product_ids=[].
+Valio JSON fotsiny: {"product_ids":[number],"reason":"..."}.
+Caption client: ${caption || '-'}
+CATALOGUE:
+${catalogue}`;
+  const parsed = new URL(imageUrl);
+  if (parsed.protocol !== 'https:') throw new Error('Image URL must use HTTPS.');
+  const imageResponse = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
+  if (!imageResponse.ok) throw new Error('Tsy afaka naka ny sary nalefan’ny client.');
+  const mimeType = (imageResponse.headers.get('content-type') || '').split(';')[0];
+  if (!['image/jpeg','image/png','image/webp'].includes(mimeType)) throw new Error('JPEG, PNG na WEBP ihany no azo vakiana.');
+  const buffer = Buffer.from(await imageResponse.arrayBuffer());
+  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Lehibe loatra ny sary (max 10 MB).');
+  const base64Image = `data:${mimeType};base64,${buffer.toString('base64')}`;
   let groqError = null;
   if (process.env.GROQ_API_KEY) {
     try {
+      const configured = process.env.GROQ_VISION_MODEL || '';
+      const model = configured && !/gpt-oss|llama-3\.3|compound/i.test(configured)
+        ? configured : 'meta-llama/llama-4-scout-17b-16e-instruct';
       const response = await fetch(GROQ_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: process.env.GROQ_VISION_MODEL || process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
-          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageUrl } }] }],
-          temperature: 0.1,
-          max_tokens: 300
-        })
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: base64Image } }
+        ] }], temperature: 0.1, max_tokens: 450 }),
+        signal: AbortSignal.timeout(45000)
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error?.message || `Groq vision error: HTTP ${response.status}`);
-      const text = data.choices?.[0]?.message?.content;
-      if (!text) throw new Error('Groq vision returned an empty response.');
-      console.log('[AI] Product image analyzed by Groq:', process.env.GROQ_VISION_MODEL || process.env.GROQ_MODEL);
-      return String(text).trim();
+      const result = data.choices?.[0]?.message?.content;
+      if (!result) throw new Error('Groq vision returned an empty response.');
+      console.log('[AI] Product image analyzed by Groq Vision:', model);
+      return String(result).trim();
     } catch (error) {
       groqError = error;
       console.warn('[AI] Groq vision failed; trying Gemini:', error.message);
@@ -240,21 +255,18 @@ async function analyzeImageWithFallback(imageUrl, products, caption = '') {
   }
   const ai = getClient();
   if (!ai) throw groqError || new Error('No vision provider configured.');
-  const parsed = new URL(imageUrl);
-  if (parsed.protocol !== 'https:') throw new Error('Image URL must use HTTPS.');
-  const response = await fetch(imageUrl, { signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw new Error('Tsy afaka naka ny sary nalefan’ny client.');
-  const mimeType = (response.headers.get('content-type') || '').split(';')[0];
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw new Error('JPEG, PNG na WEBP ihany no azo vakiana.');
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Lehibe loatra ny sary (max 10 MB).');
-  const result = await generateContentWithRetry(ai, {
-    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-    contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
-  });
-  if (!result?.text) throw new Error('Gemini vision returned an empty response.');
-  console.log('[AI] Product image analyzed by Gemini fallback.');
-  return result.text.trim();
+  try {
+    const result = await generateContentWithRetry(ai, {
+      model: process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+      contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: buffer.toString('base64') } }] }]
+    });
+    if (!result?.text) throw new Error('Gemini vision returned an empty response.');
+    console.log('[AI] Product image analyzed by Gemini fallback.');
+    return result.text.trim();
+  } catch (error) {
+    if (groqError) throw new Error(`Groq vision: ${groqError.message}; Gemini vision: ${error.message}`);
+    throw error;
+  }
 }
 
 async function extractProductInfoFromImage(imageUrl, caption = '') {
