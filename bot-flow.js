@@ -1,7 +1,7 @@
 const { query } = require('./db');
 const crypto = require('crypto');
 const { autoMatchMVolaPayment } = require('./services/payment/auto-match');
-const { answerWithGemini, analyzeImageWithFallback, extractPaymentEvidenceFromImage } = require('./gemini');
+const { answerWithGemini, analyzeImageWithFallback, extractPublicProductLinkText, matchCatalogueProductsFromText, extractPaymentEvidenceFromImage } = require('./gemini');
 const { listProducts, getVariantSelection, addToCart, getCart, clearCart, createPendingOrder } = require('./commerce');
 const { sendText, sendImage, sendQuickReplies, sendGenericTemplate, sendButtonTemplate } = require('./messenger');
 const PAYMENT_ACCOUNT = require('./services/payment/payment-account');
@@ -496,9 +496,21 @@ async function handleText(psid, text) {
   const context = parseContext(convo);
   const suppliedUrl = message.match(/https?:\/\/[^\s]+/i)?.[0];
   if (suppliedUrl) {
-    const matches = await listProducts(suppliedUrl);
-    if (matches.length) return showProducts(psid, suppliedUrl);
-    return sendText(psid, "Tsy nahita lien mifanaraka amin'ny produit ao amin'ny catalogue aho. Andramo alefa ny sary na soraty ny anaran'ilay entana.");
+    const exact = await listProducts(suppliedUrl);
+    if (exact.length) return showProducts(psid, suppliedUrl);
+    try {
+      const linkInfo = await extractPublicProductLinkText(suppliedUrl);
+      const catalogue = await listProducts();
+      const matched = await matchCatalogueProductsFromText(linkInfo.text + '\\nLien: ' + suppliedUrl, catalogue);
+      const ids = Array.isArray(matched.product_ids) ? matched.product_ids.map(Number) : [];
+      const valid = ids.map(id => catalogue.find(p => Number(p.id) === id)).filter(Boolean);
+      if (valid.length) {
+        await sendText(psid, '🔎 Nohadihadiana ilay lien. Ireto ny produit mifandraika hitako ao amin’ny catalogue:');
+        for (const p of valid.slice(0,3)) await showProducts(psid, p.name);
+        return;
+      }
+    } catch (error) { console.warn('[PRODUCT LINK MATCH]', error.message); }
+    return sendText(psid, "Voaray ilay lien, saingy tsy azo vakina na tsy nahitana produit mifanaraka aminy ao amin’ny catalogue. Raha publication Facebook tsy public ilay izy dia alefaso eto koa ny capture/sary na soraty ny anaran’ilay entana.");
   }
 
   if (convo.state === 'prepay_name') {
@@ -591,10 +603,17 @@ async function handleText(psid, text) {
     if (found.length) return showProducts(psid, message);
     const catalogue = await listProducts();
     try {
-      const help = await answerWithGemini({ message: `Tsy nahita vokatra mifanaraka amin'ny teny hoe “${message}” izahay. Ampio ilay client hanazava izay tadiaviny, ary aza mamorona vokatra na vidiny.`, products: catalogue });
-      await sendText(psid, help);
-      return mainMenu(psid, 'Afaka misafidy amin’ny menu ianao, na manoratra izay tadiavinao amin’ny teny tsotra.');
-    } catch { return mainMenu(psid, 'Tsy nahita ilay produit aho. Azonao faritana amin’ny teny hafa ve?'); }
+      const matched = await matchCatalogueProductsFromText(message, catalogue);
+      const ids = Array.isArray(matched.product_ids) ? matched.product_ids.map(Number) : [];
+      const valid = ids.map(id => catalogue.find(p => Number(p.id) === id)).filter(Boolean);
+      if (valid.length) {
+        await sendText(psid, '🔎 Ireto ny produit tena akaiky ny zavatra tadiavinao:');
+        for (const p of valid.slice(0,3)) await showProducts(psid, p.name);
+        return;
+      }
+    } catch (error) { console.warn('[PRODUCT KEYWORD MATCH]', error.message); }
+    return mainMenu(psid, 'Tsy mbola nahita produit mifanaraka amin’izany aho. Andramo teny hafa, na alefaso ny sariny/lien.');
+
   }
   // Price negotiation: first low offer receives a 90% counter; second offer gets the configured floor as final price.
   if ((convo.state === 'select_variant' || convo.state === 'select_quantity') && context.productId && /^\d[\d .]*(?:\s*(?:ar|ariary))?$/i.test(message)) {
@@ -790,11 +809,8 @@ async function handleMessengerEvent(psid, event) {
     if (attachment.type === 'fallback') {
       const sharedText = String(event.message.text || '').trim();
       const sharedUrl = (sharedText.match(/https?:\/\/[^\s]+/i)?.[0] || attachment.payload?.url || '').replace(/[),.!?]+$/, '');
-      if (sharedUrl) {
-        const matches = await listProducts(sharedUrl);
-        if (matches.length) return showProducts(psid, sharedUrl);
-      }
-      return sendText(psid, 'Voaray ny lien na attachment. Tsy mbola nahita produit mifanaraka amin’io lien io aho; andramo alefa ny sary na soraty ny anarana/mot-clé.');
+      if (sharedUrl) return handleText(psid, sharedUrl);
+      return sendText(psid, 'Voaray ny lien na attachment. Raha publication tsy public ilay izy dia alefaso ny capture/sary na soraty ny anarana/mot-clé.');
     }
   }
   if (event.message?.text) return handleText(psid, event.message.text);
