@@ -11,31 +11,53 @@ function normalizeAttributes(attributes) {
 function variantKey(attributes) { return JSON.stringify(normalizeAttributes(attributes)); }
 
 async function listProducts(search = '') {
+  const rawSearch = String(search || '').trim();
+  const baseWhere = 'p.is_active=1 AND p.deleted_at IS NULL';
   const params = [];
-  let where = 'p.is_active=1 AND p.deleted_at IS NULL';
-  if (search) {
-    const rawSearch = String(search).trim();
+  let where = baseWhere;
+  let orderBy = 'p.id DESC';
+  if (rawSearch) {
     if (/^https?:\/\//i.test(rawSearch)) {
-      where += ' AND p.product_url LIKE ?';
-      params.push('%'+rawSearch.replace(/[),.!?]+$/, '')+'%');
+      let url = rawSearch.replace(/[),.!?]+$/, '');
+      let postId = '';
+      try {
+        const parsed = new URL(url);
+        const m = (parsed.pathname + parsed.search).match(/(?:posts|videos|photos|permalink|story_fbid|fbid)[\/=.-]+(\d{5,})/i);
+        postId = m?.[1] || '';
+      } catch {}
+      where += ' AND (p.product_url LIKE ? OR (?<>'' AND p.facebook_post_id=?))';
+      params.push('%' + url + '%', postId, postId);
     } else {
-      const stop = new Set(['mitady','mila','tadiaviko','tadiavina','azafady','mba','omeo','asehoy','show','find','search','the','and','for','with','please','any','want','looking','item','produit','entana','https','http','www']);
-      const terms = rawSearch.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
-      const keywords = [...new Set(terms.filter(term => !stop.has(term)))].slice(0, 8);
-      if (!keywords.length) return [];
-      const clauses = keywords.map(() => '(p.name LIKE ? OR p.description LIKE ? OR p.product_url LIKE ?)');
+      const stop = new Set(['mitady','mila','tadiaviko','tadiavina','azafady','mba','omeo','asehoy','show','find','search','the','and','for','with','please','any','want','looking','item','produit','entana','https','http','www','ilay','ireo','misy','ve','sao','mba']);
+      const aliases = {
+        kiraro:['kiraro','chaussure','chaussures','shoe','shoes','sandal','sandale'],
+        akanjo:['akanjo','vetement','vêtement','robe','shirt','dress','tshirt','t-shirt'],
+        kitapo:['kitapo','sac','bag','handbag'],
+        mainty:['mainty','noir','black'], fotsy:['fotsy','blanc','white'],
+        mena:['mena','rouge','red'], manga:['manga','bleu','blue'],
+        vehivavy:['vehivavy','femme','women','woman'], lehilahy:['lehilahy','homme','men','man']
+      };
+      const tokens = [...new Set((rawSearch.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').match(/[\p{L}\p{N}]{2,}/gu) || []).filter(t => !stop.has(t)))].slice(0,10);
+      if (!tokens.length) return [];
+      const expanded = new Set(tokens);
+      for (const token of tokens) for (const [key, values] of Object.entries(aliases)) if (token === key || values.includes(token)) values.forEach(v => expanded.add(v));
+      const terms = [...expanded].slice(0,24);
+      const clauses = terms.map(() => '(p.name LIKE ? OR p.description LIKE ? OR p.product_url LIKE ? OR EXISTS (SELECT 1 FROM product_variants sv WHERE sv.product_id=p.id AND sv.is_active=1 AND sv.attributes_json LIKE ?))');
       where += ' AND (' + clauses.join(' OR ') + ')';
-      for (const term of keywords) params.push('%'+term+'%', '%'+term+'%', '%'+term+'%');
+      for (const term of terms) params.push('%'+term+'%', '%'+term+'%', '%'+term+'%', '%'+term+'%');
+      const scores = terms.map(() => '(CASE WHEN p.name LIKE ? THEN 5 WHEN p.description LIKE ? THEN 3 WHEN p.product_url LIKE ? THEN 1 WHEN EXISTS (SELECT 1 FROM product_variants sx WHERE sx.product_id=p.id AND sx.is_active=1 AND sx.attributes_json LIKE ?) THEN 2 ELSE 0 END)');
+      orderBy = '(' + scores.join(' + ') + ') DESC, p.id DESC';
+      for (const term of terms) params.push('%'+term+'%', '%'+term+'%', '%'+term+'%', '%'+term+'%');
     }
   }
-  return query(`SELECT p.id,p.name,p.description,p.image_url,p.product_url,p.price_display,p.stock,
+  return query(`SELECT p.id,p.name,p.description,p.image_url,p.product_url,p.facebook_post_id,p.price_display,p.stock,
     CASE WHEN EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id)
       THEN (SELECT COALESCE(SUM(v2.stock),0) FROM product_variants v2 WHERE v2.product_id=p.id AND v2.is_active=1)
       ELSE p.stock END AS available_stock
     FROM products p WHERE ${where}
     AND ((EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id) AND EXISTS(SELECT 1 FROM product_variants v2 WHERE v2.product_id=p.id AND v2.is_active=1 AND v2.stock>0))
       OR (NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id) AND p.stock>0))
-    ORDER BY p.id DESC LIMIT 10`, params);
+    ORDER BY ${orderBy} LIMIT 10`, params);
 }
 async function getProductVariants(productId) {
   const rows = await query('SELECT id,product_id,attributes_json,stock,is_active FROM product_variants WHERE product_id=? AND is_active=1 AND stock>0 ORDER BY id', [productId]);
