@@ -713,7 +713,7 @@ async function handleMessengerEvent(psid, event) {
   let currentConversation = await getConversation(psid);
 
   // Explicit per-customer AI activation/deactivation commands work even while the bot is off.
-  if (/^!bot$/i.test(rawText)) {
+  if (/^(?:\/bot|!bot)$/i.test(rawText)) {
     await saveConversation(psid, { handover: false, state: 'chat', context: {} });
     await query('UPDATE conversations SET bot_enabled=1 WHERE psid=?', [psid]);
     currentConversation = await getConversation(psid);
@@ -723,7 +723,7 @@ async function handleMessengerEvent(psid, event) {
   if (/^!stop$/i.test(rawText)) {
     await saveConversation(psid, { handover: false, state: 'chat', context: {} });
     await query('UPDATE conversations SET bot_enabled=0 WHERE psid=?', [psid]);
-    return sendText(psid, '⏸️ Najanona ny bot. Afaka mamaly anao mivantana ny admin. Raha te hampandeha azy indray ianao dia soraty hoe !bot.');
+    return sendText(psid, '⏸️ Najanona ny bot. Afaka mamaly anao mivantana ny admin. Raha te hampandeha azy indray ianao dia soraty hoe /bot.');
   }
   if (/^!admin$/i.test(rawText)) return handlePayload(psid, 'HUMAN_HANDOVER');
 
