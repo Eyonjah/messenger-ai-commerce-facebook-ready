@@ -580,19 +580,19 @@ app.post("/api/products/:id/image", adminOnly, imageUpload.single("image"), asyn
   } catch (e) { console.error("Product image upload:", e); res.status(500).json({ error: e.message || "Tsy nahomby ny upload sary." }); }
 });
 
-// Real product gallery: keep at most three original product photos per product.
+// Real product gallery: keep at most seven original product photos per product.
 app.get("/api/products/:id/photos", adminOnly, async (req, res) => {
-  try { res.json(await query("SELECT id,image_url,sort_order FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 3", [req.params.id])); }
+  try { res.json(await query("SELECT id,image_url,sort_order FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 7", [req.params.id])); }
   catch (e) { res.status(500).json({ error: e.message || "Tsy afaka naka ny sarin'ny produit." }); }
 });
-app.post("/api/products/:id/photos", adminOnly, imageUpload.array("images", 3), async (req, res) => {
+app.post("/api/products/:id/photos", adminOnly, imageUpload.array("images", 7), async (req, res) => {
   try {
     const product = await query("SELECT id,image_url FROM products WHERE id=?", [req.params.id]);
     if (!product.length) return res.status(404).json({ error: "Produit tsy hita." });
     const files = req.files || [];
-    if (!files.length) return res.status(400).json({ error: "Misafidiana sary 1 hatramin'ny 3." });
+    if (!files.length) return res.status(400).json({ error: "Misafidiana sary 1 hatramin'ny 7." });
     const current = await query("SELECT id FROM product_photos WHERE product_id=?", [req.params.id]);
-    if (current.length + files.length > 3) return res.status(400).json({ error: `Sary 3 farafahabetsany. Efa misy ${current.length}; fafao aloha izay tsy ilaina.` });
+    if (current.length + files.length > 7) return res.status(400).json({ error: `Sary 7 farafahabetsany. Efa misy ${current.length}; fafao aloha izay tsy ilaina.` });
     if (!cloudReady()) return res.status(503).json({ error: "CLOUDINARY_URL tsy voapetraka ao Render." });
     const saved = [];
     for (const file of files) {
