@@ -162,7 +162,7 @@
       try{const photos=await api('/api/products/'+id+'/photos');$('photoTitle').textContent='Photos produit #'+id+' ('+photos.length+'/7)';$('photoTable').innerHTML=photos.length?'<table><tr><th>Photo</th><th>Lien</th><th>Action</th></tr>'+photos.map((x,i)=>`<tr><td><img src="${esc(x.image_url)}" alt="Photo ${i+1}" style="width:100px;height:100px;object-fit:contain;background:#f5f5f5"></td><td><a href="${esc(x.image_url)}" target="_blank" rel="noopener">Ouvrir photo ${i+1}</a></td><td><button onclick="deleteProductPhoto(${id},${x.id})">Supprimer</button></td></tr>`).join('')+'</table>':'Tsy mbola misy galerie. Ampidiro sary amin’ny champ Photos eo amin’ny produit.';$('photoModal').style.display='block'}catch(e){alert(e.message)}
     }
     async function uploadProductPhotos(id){
-      const input=$('galleryImages-'+id),files=[...(input?.files||[])];if(!files.length)return alert('Misafidiana sary 1 hatramin’ny 3.');
+      const input=$('galleryImages-'+id),files=[...(input?.files||[])];if(!files.length)return alert('Misafidiana sary 1 hatramin’ny 7.');
       if(files.length>7)return alert('Sary 7 farafahabetsany isaky ny upload.');
       try{const fd=new FormData();files.forEach(file=>fd.append('images',file));const r=await fetch('/api/products/'+id+'/photos',{method:'POST',headers:{'x-admin-token':$('token').value},body:fd});const raw=await r.text();let d={};try{d=raw?JSON.parse(raw):{}}catch{throw Error('Réponse non JSON HTTP '+r.status+': '+raw.slice(0,120))}if(!r.ok)throw Error(d.error||'Upload failed');input.value='';alert('Sary tena izy voatahiry.');await loadAll();await managePhotos(id)}catch(e){alert(e.message)}
     }
