@@ -731,7 +731,7 @@ async function handleMessengerEvent(psid, event) {
   if (!Number(currentConversation.welcome_sent || 0)) {
     await saveConversation(psid, { state: 'chat', context: {} });
     await query('UPDATE conversations SET welcome_sent=1 WHERE psid=?', [psid]);
-    return sendText(psid, '👋 Tongasoa eto amin’ny pejinay!\n\n🤖 Raha hampiasa ny Assistant AI dia soraty: !bot\n⏸️ Raha hampiato azy: !stop\n👤 Raha mila mpikarakara mivantana: !admin\n\nRaha tsy miantso ny bot ianao dia tsy hamaly automatique izy; afaka mamaly anao mivantana ny admin.');
+    return sendText(psid, '👋 Tongasoa eto amin’ny pejinay!\n\n🤖 Raha hampiasa ny Assistant AI dia soraty: /bot\n⏸️ Raha hampiato azy: !stop\n👤 Raha mila mpikarakara mivantana: !admin\n\nRaha tsy miantso ny bot ianao dia tsy hamaly automatique izy; afaka mamaly anao mivantana ny admin.');
   }
 
   currentConversation = await getConversation(psid);
