@@ -86,12 +86,12 @@ async function mainMenu(psid, text = '') {
 }
 async function getProductPhotos(productId) {
   try {
-    const rows = await query('SELECT id,image_url FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 3', [productId]);
+    const rows = await query('SELECT id,image_url FROM product_photos WHERE product_id=? ORDER BY sort_order,id LIMIT 7', [productId]);
     const urls = rows.map(r => r.image_url).filter(url => /^https:\/\//i.test(url));
     const productRows = await query('SELECT image_url FROM products WHERE id=?', [productId]);
     const main = productRows[0]?.image_url;
-    if (main && /^https:\/\//i.test(main) && !urls.includes(main) && urls.length < 3) urls.unshift(main);
-    return [...new Set(urls)].slice(0, 3);
+    if (main && /^https:\/\//i.test(main) && !urls.includes(main) && urls.length < 7) urls.unshift(main);
+    return [...new Set(urls)].slice(0, 7);
   } catch (e) {
     if (e.code !== 'ER_NO_SUCH_TABLE' && e.code !== '42S02') throw e;
     return [];
@@ -104,9 +104,9 @@ async function showProductPhotos(psid, productId, productName) {
     if (rows[0]?.image_url && /^https:\/\//i.test(rows[0].image_url)) photos.push(rows[0].image_url);
   }
   if (photos.length) {
-    await sendText(psid, `📸 Sarin'ny ${productName} (${photos.length}/3):`);
+    await sendText(psid, `📸 Sarin'ny ${productName} (${photos.length} sary):`);
     // Send each original photo as a clean Messenger image attachment: no purchase buttons/cards.
-    for (const url of photos.slice(0, 3)) await sendImage(psid, url);
+    for (const url of photos.slice(0, 7)) await sendImage(psid, url);
   } else {
     await sendText(psid, 'Mbola tsy misy sary voatahiry ho an’ity produit ity.');
   }
